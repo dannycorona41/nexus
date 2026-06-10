@@ -1,0 +1,2098 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>NEXUS — Neural Exchange Unified System</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.3/babel.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#07080f;color:#c8cbf0;font-family:'Inter',sans-serif;min-height:100vh;overflow-x:hidden}
+::-webkit-scrollbar{width:4px;height:4px}
+::-webkit-scrollbar-track{background:#0d0f1e}
+::-webkit-scrollbar-thumb{background:#252848;border-radius:2px}
+@keyframes ticker{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}
+@keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+.ticker-wrap{animation:ticker 55s linear infinite;display:flex;gap:32px;white-space:nowrap}
+.spin{animation:spin 1s linear infinite;display:inline-block}
+.pulse{animation:pulse 2s ease-in-out infinite}
+.fade{animation:fadeIn .25s ease}
+button,input,textarea{font-family:'Inter',sans-serif}
+input:focus,textarea:focus{outline:none}
+@keyframes tradeFlash{0%{background:rgba(0,214,143,.35)}100%{background:transparent}}
+@keyframes tradeFlashRed{0%{background:rgba(240,71,106,.35)}100%{background:transparent}}
+@keyframes confettiFall{0%{transform:translateY(-20px) rotate(0deg);opacity:1}100%{transform:translateY(105vh) rotate(720deg);opacity:0}}
+@keyframes slideIn{from{transform:translateX(110%);opacity:0}to{transform:translateX(0);opacity:1}}
+@keyframes slideOut{from{transform:translateX(0);opacity:1}to{transform:translateX(110%);opacity:0}}
+@keyframes signalPulse{0%,100%{box-shadow:none}50%{box-shadow:0 0 14px #4f8eff88}}
+@keyframes tpFlash{0%{box-shadow:0 0 0 0 #00d68f88}70%{box-shadow:0 0 0 16px transparent}100%{box-shadow:none}}
+.trade-flash{animation:tradeFlash .9s ease forwards}
+.trade-flash-red{animation:tradeFlashRed .9s ease forwards}
+.signal-pulse{animation:signalPulse 1.2s ease 3}
+.tp-ring{animation:tpFlash .8s ease}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const{useState,useEffect,useRef,useCallback}=React;
+
+/* ── SOUND ENGINE (Web Audio API) ─────────────────────────── */
+const playTone=(freq,dur,type='sine',vol=0.25)=>{try{
+  const ctx=new(window.AudioContext||window.webkitAudioContext)();
+  const osc=ctx.createOscillator();const g=ctx.createGain();
+  osc.connect(g);g.connect(ctx.destination);
+  osc.type=type;osc.frequency.setValueAtTime(freq,ctx.currentTime);
+  g.gain.setValueAtTime(vol,ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+dur);
+  osc.start(ctx.currentTime);osc.stop(ctx.currentTime+dur);
+}catch(e){}};
+
+const SFX={
+  signal:()=>{playTone(440,.12);setTimeout(()=>playTone(554,.18),130);},
+  buy:()=>{playTone(523,.15);setTimeout(()=>playTone(659,.25),160);},
+  tp:()=>{playTone(523,.12);setTimeout(()=>playTone(659,.12),120);setTimeout(()=>playTone(784,.3),240);},
+  sl:()=>{playTone(330,.25,'sawtooth',.15);setTimeout(()=>playTone(262,.35,'sawtooth',.1),220);},
+  alert:()=>{playTone(880,.08);setTimeout(()=>playTone(880,.08),120);},
+};
+
+/* ── CONFETTI ────────────────────────────────────────────────── */
+function Confetti({active}){
+  if(!active)return null;
+  const cols=['#00d68f','#4f8eff','#f5c518','#a66cff','#ff8c42','#00c9b1'];
+  return(<div style={{position:'fixed',top:0,left:0,right:0,bottom:0,pointerEvents:'none',zIndex:998,overflow:'hidden'}}>
+    {Array.from({length:40},(_,i)=>(
+      <div key={i} style={{position:'absolute',left:`${(i*7.3+13)%100}%`,top:'-12px',
+        width:7+i%5,height:5+i%4,background:cols[i%cols.length],borderRadius:2,
+        animation:`confettiFall ${1.4+i%8*.15}s ${i*.05}s ease-in forwards`}}/>
+    ))}
+  </div>);
+}
+
+/* ── TOAST NOTIFICATIONS ─────────────────────────────────────── */
+function ToastStack({toasts}){
+  return(<div style={{position:'fixed',top:68,right:14,zIndex:999,display:'flex',flexDirection:'column',gap:8,maxWidth:280}}>
+    {toasts.map(t=>(
+      <div key={t.id} className="fade" style={{
+        padding:'10px 14px',borderRadius:8,fontSize:12,fontWeight:700,color:'#fff',
+        background:t.type==='tp'?'#00a870':t.type==='sl'?'#c43060':t.type==='buy'?'#1a52cc':t.type==='alert'?'#7040cc':'#1a52cc',
+        boxShadow:'0 4px 16px rgba(0,0,0,.55)',borderLeft:`3px solid ${t.type==='tp'?'#00d68f':t.type==='sl'?'#f0476a':t.type==='alert'?'#a66cff':'#4f8eff'}`,
+        display:'flex',gap:10,alignItems:'center',
+      }}>
+        <span style={{fontSize:16}}>{t.type==='tp'?'✅':t.type==='sl'?'🛑':t.type==='buy'?'📈':t.type==='alert'?'⚡':'📊'}</span>
+        <span>{t.message}</span>
+      </div>
+    ))}
+  </div>);
+}
+
+
+/* ── TOKENS ─────────────────────────────────────────────── */
+const C={bg:'#07080f',sf:'#0d0f1e',sf2:'#141629',seam:'#252848',
+  ink:'#c8cbf0',dust:'#5a5f80',
+  blue:'#4f8eff',green:'#00d68f',red:'#f0476a',
+  purple:'#a66cff',gold:'#f5c518',orange:'#ff8c42',teal:'#00c9b1'};
+
+/* ── CG ID MAP ───────────────────────────────────────────── */
+const CG={BTC:'bitcoin',ETH:'ethereum',SOL:'solana',XRP:'ripple',
+  ADA:'cardano',AVAX:'avalanche-2',LINK:'chainlink',DOT:'polkadot',
+  MATIC:'matic-network',ARB:'arbitrum',OP:'optimism',UNI:'uniswap',
+  AAVE:'aave',RENDER:'render-token',FET:'fetch-ai',TAO:'bittensor',
+  MKR:'maker',LDO:'lido-dao',GMX:'gmx',NEAR:'near',APT:'aptos',
+  SUI:'sui',TON:'the-open-network',HBAR:'hedera-hashgraph',ALGO:'algorand'};
+
+/* ── SEED DATA ───────────────────────────────────────────── */
+const SEED=[
+  {s:'BTC', n:'Bitcoin',    cat:'L1 Foundation',    p:108420,ch1:0.6,ch:2.14,score:88,action:'CONVICTION'},
+  {s:'ETH', n:'Ethereum',   cat:'L1 Smart Contract',p:3248,  ch1:0.6,ch:-0.82,score:76,action:'POSITION'},
+  {s:'SOL', n:'Solana',     cat:'L1 Smart Contract',p:186.4, ch1:0.9,ch:4.21, score:82,action:'CONVICTION'},
+  {s:'XRP', n:'XRP',        cat:'Payments',         p:2.34,  ch1:0.3,ch:0.54, score:71,action:'POSITION'},
+  {s:'ADA', n:'Cardano',    cat:'L1 Smart Contract',p:0.94,  ch1:0.5,ch:-1.23,score:58,action:'WATCH'},
+  {s:'AVAX',n:'Avalanche',  cat:'L1 Smart Contract',p:42.10, ch1:1.1,ch:3.18, score:74,action:'POSITION'},
+  {s:'LINK',n:'Chainlink',  cat:'Infrastructure',   p:18.92, ch1:0.8,ch:1.67, score:79,action:'POSITION'},
+  {s:'DOT', n:'Polkadot',   cat:'Infrastructure',   p:8.42,  ch1:-0.2,ch:-0.33,score:52,action:'WATCH'},
+  {s:'MATIC',n:'Polygon',   cat:'L2 Scaling',       p:0.58,  ch1:1.2,ch:2.91, score:63,action:'RESEARCH'},
+  {s:'ARB', n:'Arbitrum',   cat:'L2 Scaling',       p:0.82,  ch1:0.7,ch:5.12, score:71,action:'POSITION'},
+  {s:'OP',  n:'Optimism',   cat:'L2 Scaling',       p:1.42,  ch1:1.4,ch:3.88, score:68,action:'RESEARCH'},
+  {s:'UNI', n:'Uniswap',    cat:'DeFi',             p:11.24, ch1:0.6,ch:1.44, score:72,action:'POSITION'},
+  {s:'AAVE',n:'Aave',       cat:'DeFi',             p:214.8, ch1:0.9,ch:2.10, score:75,action:'POSITION'},
+  {s:'RENDER',n:'Render',   cat:'AI/Compute',       p:8.20,  ch1:2.1,ch:6.42, score:80,action:'CONVICTION'},
+  {s:'FET', n:'Fetch.ai',   cat:'AI/Compute',       p:2.14,  ch1:1.8,ch:4.88, score:77,action:'POSITION'},
+  {s:'TAO', n:'Bittensor',  cat:'AI/Compute',       p:420,   ch1:3.2,ch:7.21, score:83,action:'CONVICTION'},
+  {s:'MKR', n:'Maker',      cat:'DeFi',             p:1840,  ch1:0.4,ch:1.02, score:70,action:'POSITION'},
+  {s:'LDO', n:'Lido DAO',   cat:'DeFi',             p:1.84,  ch1:-0.3,ch:-0.44,score:62,action:'RESEARCH'},
+  {s:'NEAR',n:'NEAR Protocol',cat:'L1 Smart Contract',p:6.12,ch1:1.1,ch:4.2,  score:69,action:'RESEARCH'},
+  {s:'APT', n:'Aptos',      cat:'L1 Smart Contract',p:9.8,   ch1:0.7,ch:2.8,  score:65,action:'RESEARCH'},
+];
+
+const TRENDING_SEED=[
+  {s:'PEPE',n:'Pepe',r:1,ch:15.2},{s:'WIF',n:'dogwifhat',r:2,ch:8.4},
+  {s:'BOME',n:'Book of Meme',r:3,ch:11.8},{s:'BRETT',n:'Brett',r:4,ch:6.2},
+  {s:'POPCAT',n:'Popcat',r:5,ch:9.1},{s:'MEW',n:'cat in dogs',r:6,ch:4.8},
+  {s:'FLOKI',n:'Floki Inu',r:7,ch:-2.1},
+];
+
+const EQ=[
+  {d:'D1',e:100000},{d:'D3',e:102400},{d:'D5',e:101200},{d:'D7',e:98800},
+  {d:'D9',e:103600},{d:'D12',e:107200},{d:'D14',e:104800},{d:'D16',e:108900},
+  {d:'D18',e:106200},{d:'D20',e:110400},{d:'D22',e:112100},{d:'D24',e:109800},
+  {d:'D26',e:113400},{d:'D28',e:111200},{d:'D30',e:114500},
+];
+
+/* ── UTILS ───────────────────────────────────────────────── */
+const fp=p=>p>=1000?'$'+p.toLocaleString('en-US',{maximumFractionDigits:0}):p>=1?'$'+p.toFixed(2):'$'+p.toFixed(4);
+const sc=s=>s>=85?C.purple:s>=75?C.green:s>=60?C.blue:s>=45?C.orange:C.dust;
+const ac=a=>({CONVICTION:C.purple,POSITION:C.blue,RESEARCH:C.orange,WATCH:C.dust,SKIP:C.dust})[a]||C.dust;
+const ls={g:(k,fb)=>{try{const v=localStorage.getItem('nx_'+k);return v?JSON.parse(v):fb;}catch{return fb;}},
+          s:(k,v)=>{try{localStorage.setItem('nx_'+k,JSON.stringify(v));}catch{}}};
+
+/* ── SHARED UI ───────────────────────────────────────────── */
+const Card=({ch,style:s={}})=><div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:16,...s}}>{ch}</div>;
+const Badge=({label,color,s={}})=><span style={{padding:'2px 8px',borderRadius:4,fontSize:11,fontWeight:700,background:`${color||C.dust}22`,color:color||C.dust,fontFamily:'monospace',letterSpacing:'.04em',...s}}>{label}</span>;
+const ST=({ch})=><div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.1em',textTransform:'uppercase',marginBottom:12}}>{ch}</div>;
+const HR=()=><div style={{height:1,background:C.seam,margin:'12px 0'}}/>;
+const Spin=()=><span className="spin" style={{color:C.blue}}>⟳</span>;
+
+function MiniChart({data,color=C.green,h=60}){
+  if(!data||!data.length)return null;
+  const vals=data.map(d=>d.e),mn=Math.min(...vals),mx=Math.max(...vals);
+  const W=280,pad=4,x=i=>(i/(vals.length-1))*(W-pad*2)+pad,y=v=>h-pad-((v-mn)/(mx-mn||1))*(h-pad*2);
+  const pts=vals.map((v,i)=>`${x(i)},${y(v)}`).join(' ');
+  const apts=`M${x(0)},${h} ${vals.map((v,i)=>`L${x(i)},${y(v)}`).join(' ')} L${x(vals.length-1)},${h} Z`;
+  return(<svg viewBox={`0 0 ${W} ${h}`} style={{width:'100%',height:h}} preserveAspectRatio="none">
+    <defs><linearGradient id="mg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity=".3"/><stop offset="100%" stopColor={color} stopOpacity="0"/></linearGradient></defs>
+    <path d={apts} fill="url(#mg)"/>
+    <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5"/>
+  </svg>);
+}
+
+/* ── COIN CHART MODAL ────────────────────────────────────── */
+function CoinModal({coin,onClose}){
+  const[data,setData]=useState(null);
+  const[loading,setLoading]=useState(true);
+
+  useEffect(()=>{
+    const cgId=CG[coin.s];
+    if(!cgId){setLoading(false);return;}
+    fetch(`https://api.coingecko.com/api/v3/coins/${cgId}/market_chart?vs_currency=usd&days=30&interval=daily`)
+      .then(r=>r.json()).then(d=>{setData(d);setLoading(false);})
+      .catch(()=>setLoading(false));
+  },[coin.s]);
+
+  const prices=data?data.prices.map(p=>p[1]):[];
+  const vols=data?data.total_volumes.map(v=>v[1]):[];
+  const high=prices.length?Math.max(...prices):0;
+  const low=prices.length?Math.min(...prices):0;
+  const range=high-low;
+
+  const fibs=[
+    {r:1.0,  l:'High',  c:C.dust},
+    {r:0.786,l:'0.786', c:C.dust},
+    {r:0.702,l:'0.702 OTE',c:C.gold},
+    {r:0.618,l:'0.618', c:C.dust},
+    {r:0.5,  l:'0.5',   c:C.dust},
+    {r:0.382,l:'0.382', c:C.dust},
+    {r:0.0,  l:'Low',   c:C.dust},
+  ];
+
+  const W=560,H=220,PL=8,PR=70,PT=10,PB=8;
+  const cw=W-PL-PR,ch_h=H-PT-PB;
+  const px=i=>(i/(Math.max(prices.length-1,1)))*cw+PL;
+  const py=v=>H-PB-((v-low)/(range||1))*ch_h;
+  const pts=prices.map((v,i)=>`${px(i)},${py(v)}`).join(' ');
+
+  const maxVol=vols.length?Math.max(...vols):1;
+  const VH=40;
+
+  const curP=prices[prices.length-1]||coin.p;
+  const oteLevel=high-range*0.702;
+  const inOTE=curP>=high-range*0.786&&curP<=high-range*0.618;
+
+  return(
+    <div className="fade" style={{position:'fixed',top:0,left:0,right:0,bottom:0,background:'#000a',zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center',padding:16}} onClick={onClose}>
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:12,padding:20,maxWidth:640,width:'100%',maxHeight:'90vh',overflowY:'auto'}} onClick={e=>e.stopPropagation()}>
+        {/* Header */}
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
+          <div style={{display:'flex',gap:12,alignItems:'center'}}>
+            <div>
+              <div style={{fontFamily:'monospace',fontSize:18,fontWeight:700,color:C.ink}}>{coin.s}</div>
+              <div style={{fontSize:12,color:C.dust}}>{coin.n}</div>
+            </div>
+            <Badge label={coin.action} color={ac(coin.action)}/>
+            {inOTE&&<Badge label="IN OTE ZONE" color={C.gold}/>}
+          </div>
+          <div style={{display:'flex',gap:16,alignItems:'center'}}>
+            <div style={{textAlign:'right'}}>
+              <div style={{fontFamily:'monospace',fontSize:18,fontWeight:700,color:C.ink}}>{fp(curP)}</div>
+              <div style={{fontFamily:'monospace',fontSize:12,color:coin.ch>=0?C.green:C.red}}>{coin.ch>=0?'+':''}{coin.ch.toFixed(2)}% 24h</div>
+            </div>
+            <div style={{textAlign:'center'}}>
+              <div style={{fontFamily:'monospace',fontSize:22,fontWeight:700,color:sc(coin.score)}}>{coin.score}</div>
+              <div style={{fontSize:9,color:C.dust}}>NEXUS</div>
+            </div>
+            <button onClick={onClose} style={{background:'transparent',border:`1px solid ${C.seam}`,color:C.dust,borderRadius:6,padding:'4px 10px',fontSize:16,cursor:'pointer'}}>✕</button>
+          </div>
+        </div>
+
+        {/* Chart */}
+        {loading&&<div style={{textAlign:'center',padding:40,color:C.dust}}><Spin/> Loading 30-day chart...</div>}
+        {!loading&&prices.length===0&&<div style={{textAlign:'center',padding:40,color:C.dust}}>Chart unavailable for this asset</div>}
+        {!loading&&prices.length>0&&(
+          <>
+            <div style={{marginBottom:4,display:'flex',justifyContent:'space-between',fontSize:10,color:C.dust}}>
+              <span>30-day price · Fibonacci levels</span>
+              <span style={{color:C.gold}}>⬡ OTE 0.702</span>
+            </div>
+            <svg viewBox={`0 0 ${W} ${H+VH+10}`} style={{width:'100%',borderRadius:6,background:C.sf2}}>
+              <defs>
+                <linearGradient id="cg2" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={coin.ch>=0?C.green:C.red} stopOpacity=".25"/>
+                  <stop offset="100%" stopColor={coin.ch>=0?C.green:C.red} stopOpacity="0"/>
+                </linearGradient>
+              </defs>
+              {/* Fibonacci levels */}
+              {fibs.map(f=>{
+                const fy=py(low+range*(1-f.r));
+                const isOTE=f.r===0.702;
+                return(
+                  <g key={f.r}>
+                    <line x1={PL} y1={fy} x2={W-PR} y2={fy} stroke={isOTE?C.gold:C.seam} strokeWidth={isOTE?1.5:0.5} strokeDasharray={isOTE?"0":"3"}/>
+                    <text x={W-PR+4} y={fy+3} fill={isOTE?C.gold:C.dust} fontSize="8.5" fontFamily="monospace">{f.l}</text>
+                  </g>
+                );
+              })}
+              {/* Price fill */}
+              <path d={`M${px(0)},${H-PB} ${prices.map((v,i)=>`L${px(i)},${py(v)}`).join(' ')} L${px(prices.length-1)},${H-PB} Z`} fill="url(#cg2)"/>
+              {/* Price line */}
+              <polyline points={pts} fill="none" stroke={coin.ch>=0?C.green:C.red} strokeWidth="1.5"/>
+              {/* Volume bars */}
+              {vols.map((v,i)=>{
+                const bh=(v/maxVol)*VH*0.8;
+                return<rect key={i} x={px(i)-3} y={H+10+(VH-bh)} width={6} height={bh} fill={C.blue} opacity=".4"/>;
+              })}
+              <text x={PL} y={H+8} fill={C.dust} fontSize="8">Volume</text>
+            </svg>
+
+            {/* Fibonacci key metrics */}
+            <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:8,marginTop:12}}>
+              {[
+                ['30D HIGH',fp(high),C.green],
+                ['OTE 0.702',fp(oteLevel),C.gold],
+                ['30D LOW',fp(low),C.red],
+                [inOTE?'STATUS ✓':'STATUS','IN OTE ZONE',inOTE?C.gold:C.dust],
+              ].map(([l,v,c])=>(
+                <div key={l} style={{background:C.sf2,borderRadius:6,padding:'8px 10px',textAlign:'center'}}>
+                  <div style={{fontSize:9,color:C.dust,marginBottom:3}}>{l}</div>
+                  <div style={{fontFamily:'monospace',fontSize:11,fontWeight:700,color:c}}>{v}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Entry setup */}
+            <div style={{marginTop:12,padding:'10px 14px',background:`${C.gold}11`,border:`1px solid ${C.gold}33`,borderRadius:6}}>
+              <div style={{fontSize:11,color:C.gold,fontWeight:600,marginBottom:6}}>OTE TRADE SETUP (0.702 Fibonacci)</div>
+              <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,fontSize:11}}>
+                <div><span style={{color:C.dust}}>Entry: </span><span style={{fontFamily:'monospace',color:C.blue}}>{fp(oteLevel)}</span></div>
+                <div><span style={{color:C.dust}}>Stop: </span><span style={{fontFamily:'monospace',color:C.red}}>{fp(low+range*0.1)}</span></div>
+                <div><span style={{color:C.dust}}>Target: </span><span style={{fontFamily:'monospace',color:C.green}}>{fp(high+(range*0.702))}</span></div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ── TICKER ──────────────────────────────────────────────── */
+function Ticker({assets}){
+  const items=[...assets,...assets];
+  return(
+    <div style={{background:C.sf,borderBottom:`1px solid ${C.seam}`,padding:'6px 0',overflow:'hidden'}}>
+      <div className="ticker-wrap">
+        {items.map((a,i)=>(
+          <span key={i} style={{display:'inline-flex',alignItems:'center',gap:8,fontSize:12,fontFamily:'monospace',flexShrink:0}}>
+            <span style={{color:C.dust}}>{a.s}</span>
+            <span style={{color:C.ink}}>{fp(a.p)}</span>
+            <span style={{color:a.ch>=0?C.green:C.red}}>{a.ch>=0?'+':''}{a.ch.toFixed(2)}%</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ── MARKET TAB ──────────────────────────────────────────── */
+function MarketTab({assets,trending,loading,fg}){
+  const[filter,setFilter]=useState('All');
+  const[coin,setCoin]=useState(null);
+  const cats=['All',...new Set(assets.map(a=>a.cat))];
+  const shown=filter==='All'?assets:assets.filter(a=>a.cat===filter);
+  const breadth=Math.round(assets.filter(a=>a.ch>=0).length/assets.length*100);
+  const advancingLong=assets.filter(a=>a.ch>=2).length;
+
+  return(
+    <div style={{display:'flex',gap:16}}>
+      {coin&&<CoinModal coin={coin} onClose={()=>setCoin(null)}/>}
+
+      {/* Main table */}
+      <div style={{flex:1,minWidth:0}}>
+        {/* Stats row */}
+        <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,marginBottom:12}}>
+          {[['BREADTH',`${breadth}%`,breadth>=60?C.green:breadth>=40?C.orange:C.red],
+            ['ADVANCING',`${advancingLong} assets`,C.blue],
+            ['ASSETS TRACKED',`${assets.length}`,C.dust]].map(([l,v,c])=>(
+            <div key={l} style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:6,padding:'10px 12px',textAlign:'center'}}>
+              <div style={{fontSize:10,color:C.dust,marginBottom:3}}>{l}</div>
+              <div style={{fontFamily:'monospace',fontSize:16,fontWeight:700,color:c}}>{v}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Category filter */}
+        <div style={{display:'flex',gap:6,flexWrap:'wrap',marginBottom:10}}>
+          {cats.map(c=>(
+            <button key={c} onClick={()=>setFilter(c)} style={{padding:'3px 10px',borderRadius:12,border:`1px solid ${filter===c?C.blue:C.seam}`,background:filter===c?`${C.blue}22`:'transparent',color:filter===c?C.blue:C.dust,fontSize:11,fontWeight:filter===c?700:400,cursor:'pointer'}}>
+              {c}
+            </button>
+          ))}
+        </div>
+
+        {loading&&<div style={{fontSize:12,color:C.dust,textAlign:'center',padding:'8px 0'}}>⟳ Fetching live prices...</div>}
+
+        {/* Table */}
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,overflow:'hidden'}}>
+          <div style={{display:'grid',gridTemplateColumns:'68px 1fr 70px 64px 64px 84px 96px',gap:0,fontSize:10,color:C.dust,padding:'8px 12px',borderBottom:`1px solid ${C.seam}`,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase'}}>
+            <span>SYM</span><span>NAME</span><span style={{textAlign:'right'}}>PRICE</span>
+            <span style={{textAlign:'right'}}>1H</span><span style={{textAlign:'right'}}>24H</span>
+            <span style={{textAlign:'center'}}>SCORE</span><span style={{textAlign:'center'}}>ACTION</span>
+          </div>
+          {shown.map(a=>(
+            <div key={a.s} onClick={()=>setCoin(a)} style={{display:'grid',gridTemplateColumns:'68px 1fr 70px 64px 64px 84px 96px',gap:0,padding:'9px 12px',borderBottom:`1px solid ${C.seam}20`,alignItems:'center',cursor:'pointer',transition:'background .12s'}}
+              onMouseEnter={e=>e.currentTarget.style.background=C.sf2}
+              onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+              <span style={{fontFamily:'monospace',fontSize:12,color:C.ink,fontWeight:700}}>{a.s}</span>
+              <div>
+                <div style={{fontSize:12,color:C.ink}}>{a.n}</div>
+                <div style={{fontSize:9,color:C.dust}}>{a.cat}</div>
+              </div>
+              <span style={{textAlign:'right',fontFamily:'monospace',fontSize:11,color:C.ink}}>{fp(a.p)}</span>
+              <span style={{textAlign:'right',fontFamily:'monospace',fontSize:11,fontWeight:600,color:a.ch1>=0?C.green:C.red}}>{a.ch1>=0?'+':''}{a.ch1.toFixed(1)}%</span>
+              <span style={{textAlign:'right',fontFamily:'monospace',fontSize:11,fontWeight:600,color:a.ch>=0?C.green:C.red}}>{a.ch>=0?'+':''}{a.ch.toFixed(1)}%</span>
+              <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:5}}>
+                <div style={{width:36,height:3,background:C.seam,borderRadius:2,overflow:'hidden'}}>
+                  <div style={{width:`${a.score}%`,height:'100%',background:sc(a.score),borderRadius:2}}/>
+                </div>
+                <span style={{fontFamily:'monospace',fontSize:10,color:sc(a.score),fontWeight:700}}>{a.score}</span>
+              </div>
+              <div style={{display:'flex',justifyContent:'center'}}>
+                <span style={{padding:'2px 7px',borderRadius:3,fontSize:10,fontWeight:700,background:`${ac(a.action)}22`,color:ac(a.action),fontFamily:'monospace'}}>{a.action}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div style={{fontSize:10,color:C.dust,marginTop:6,textAlign:'center'}}>Click any asset to view chart + OTE Fibonacci levels</div>
+      </div>
+
+      {/* Right panel */}
+      <div style={{width:220,flexShrink:0,display:'flex',flexDirection:'column',gap:12}}>
+        {/* Fear & Greed */}
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:10,color:C.dust,marginBottom:8,fontWeight:700,letterSpacing:'.08em',textTransform:'uppercase'}}>Fear & Greed</div>
+          <div style={{textAlign:'center',marginBottom:8}}>
+            <div style={{fontFamily:'monospace',fontSize:32,fontWeight:700,color:fg<=25?C.red:fg<=45?C.orange:fg<=55?C.dust:fg<=75?C.green:C.purple}}>{fg}</div>
+            <div style={{fontSize:11,color:C.dust}}>{fg<=25?'EXTREME FEAR':fg<=45?'FEAR':fg<=55?'NEUTRAL':fg<=75?'GREED':'EXTREME GREED'}</div>
+          </div>
+          <div style={{height:6,background:C.seam,borderRadius:3,overflow:'hidden'}}>
+            <div style={{width:`${fg}%`,height:'100%',borderRadius:3,background:`linear-gradient(90deg,${C.red},${C.orange},${C.green},${C.purple})`}}/>
+          </div>
+          <div style={{fontSize:10,color:C.dust,marginTop:6}}>Smart DCA: <span style={{color:fg<=25?C.red:C.green,fontFamily:'monospace',fontWeight:700}}>×{fg<=25?'3.0':fg<=45?'2.0':fg<=65?'1.0':fg<=85?'0.7':'0.3'}</span></div>
+        </div>
+
+        {/* Market Breadth detail */}
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:10,color:C.dust,marginBottom:8,fontWeight:700,letterSpacing:'.08em',textTransform:'uppercase'}}>Market Breadth</div>
+          {[['% advancing',`${breadth}%`,C.green],['Strong moves',`${advancingLong}`,C.blue],['Regime',breadth>=60?'BULLISH':breadth>=40?'NEUTRAL':'BEARISH',breadth>=60?C.green:breadth>=40?C.orange:C.red]].map(([l,v,c])=>(
+            <div key={l} style={{display:'flex',justifyContent:'space-between',marginBottom:6,fontSize:11}}>
+              <span style={{color:C.dust}}>{l}</span>
+              <span style={{fontFamily:'monospace',fontWeight:700,color:c}}>{v}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Trending */}
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:10,color:C.dust,marginBottom:8,fontWeight:700,letterSpacing:'.08em',textTransform:'uppercase'}}>Trending on CoinGecko</div>
+          {trending.slice(0,7).map(t=>(
+            <div key={t.s} style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6,fontSize:11}}>
+              <div style={{display:'flex',gap:6,alignItems:'center'}}>
+                <span style={{color:C.dust,minWidth:14}}>#{t.r}</span>
+                <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink}}>{t.s}</span>
+              </div>
+              <span style={{fontFamily:'monospace',color:t.ch>=0?C.green:C.red,fontWeight:600}}>{t.ch>=0?'+':''}{t.ch.toFixed(1)}%</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── PAPER TAB ───────────────────────────────────────────── */
+function PaperTab({eq,notify,showConfetti}){
+  const[trades]=useState(()=>ls.g('trades',[
+    {s:'SOL', en:178.40,ex:193.20,pnl:592, r:'TP',d:'Jun 7'},
+    {s:'LINK',en:17.20, ex:20.80, pnl:1080,r:'TP',d:'Jun 5'},
+    {s:'ADA', en:0.98,  ex:0.93,  pnl:-250,r:'SL',d:'Jun 3'},
+    {s:'ETH', en:3180,  ex:3440,  pnl:884, r:'TP',d:'Jun 1'},
+    {s:'ARB', en:0.76,  ex:0.72,  pnl:-160,r:'SL',d:'May 29'},
+  ]));
+  const wr=trades.length?trades.filter(t=>t.pnl>0).length/trades.length*100:0;
+  const sharpe=1.28,maxDD=8.4,days=28.5,nT=trades.length;
+  const trust=Math.min(100,Math.round((Math.min(sharpe/1.2,1)*.30+Math.min(wr/45,1)*.25+Math.min((20-maxDD)/20,1)*.20+Math.min(nT/20,1)*.15+Math.min(days/30,1)*.10)*100));
+  const phase=days>=30&&nT>=20&&sharpe>=1.2&&wr>=45&&maxDD<20?'PRO_TRADER':days>=10?'GRADUATION_REVIEW':'APPRENTICE';
+  const pc={APPRENTICE:C.blue,GRADUATION_REVIEW:C.orange,PRO_TRADER:C.gold}[phase];
+  const gates=[
+    {l:'Days',v:`${days.toFixed(0)}d`,pass:days>=30,need:'≥ 30d'},
+    {l:'Sharpe',v:sharpe.toFixed(2),pass:sharpe>=1.2,need:'≥ 1.2'},
+    {l:'Win Rate',v:`${wr.toFixed(0)}%`,pass:wr>=45,need:'≥ 45%'},
+    {l:'Max DD',v:`${maxDD.toFixed(1)}%`,pass:maxDD<20,need:'< 20%'},
+    {l:'Trades',v:nT,pass:nT>=20,need:'≥ 20'},
+  ];
+  const passed=gates.filter(g=>g.pass).length;
+  const eqVal=(eq[eq.length-1]||{e:100000}).e;
+
+  const SIGNAL_POOL=[
+    {s:'SOL', sc:82,pat:'OTE 0.702 — in golden zone',st:'Entered'},
+    {s:'BTC', sc:88,pat:'Wyckoff LPS — Spring confirmed',st:'Entered'},
+    {s:'TAO', sc:83,pat:'7D trend + RSI confluence',st:'Entered'},
+    {s:'RENDER',sc:80,pat:'OTE 0.702 + Bull Flag',st:'Entered'},
+    {s:'ARB', sc:76,pat:'RSI Divergence + BOS',st:'Entered'},
+    {s:'WLD', sc:76,pat:'7D trend + RSI confluence',st:'Skipped'},
+    {s:'ETH', sc:71,pat:'Below threshold — RESEARCH',st:'Skipped'},
+  ];
+  const now=()=>new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
+  const[liveSignals,setLiveSignals]=useState([
+    {id:1,s:'TAO', sc:83,pat:'7D trend + RSI confluence',st:'Entered',t:'5:14 PM',fresh:false},
+    {id:2,s:'RENDER',sc:80,pat:'OTE 0.702 + Bull Flag',st:'Entered',t:'4:52 PM',fresh:false},
+    {id:3,s:'WLD',sc:76,pat:'7D trend + RSI confluence',st:'Skipped',t:'4:38 PM',fresh:false},
+  ]);
+
+  // Simulate live signals firing periodically
+  useEffect(()=>{
+    let pool=[...SIGNAL_POOL];let idx=0;
+    const id=setInterval(()=>{
+      const sig=pool[idx%pool.length];idx++;
+      const newSig={...sig,id:Date.now(),t:now(),fresh:true};
+      setLiveSignals(s=>[newSig,...s].slice(0,8));
+      if(sig.st==='Entered'){
+        SFX.signal();
+        notify(`⚡ Signal: ${sig.s} score ${sig.sc} — ${sig.pat}`,'buy');
+      }
+      setTimeout(()=>setLiveSignals(s=>s.map(x=>x.id===newSig.id?{...x,fresh:false}:x)),1200);
+    },42000);
+    return()=>clearInterval(id);
+  },[]);
+
+  return(
+    <div style={{display:'flex',flexDirection:'column',gap:14}}>
+      {/* Phase banner */}
+      <div style={{padding:'12px 16px',background:`${pc}11`,border:`1px solid ${pc}33`,borderRadius:8,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+        <div>
+          <div style={{fontSize:12,color:pc,fontWeight:700}}>Paper trading active — building system trust</div>
+          <div style={{fontSize:11,color:C.dust,marginTop:2}}>No real capital at risk · Surfaces signals when NEXUS score ≥ 75 · You execute manually in your own wallet</div>
+        </div>
+        <div style={{textAlign:'right'}}>
+          <div style={{fontFamily:'monospace',fontWeight:700,color:pc}}>Day {days.toFixed(0)} of 30</div>
+          <div style={{width:100,height:4,background:C.seam,borderRadius:2,marginTop:4,overflow:'hidden'}}>
+            <div style={{width:`${(days/30)*100}%`,height:'100%',background:pc,borderRadius:2}}/>
+          </div>
+        </div>
+      </div>
+
+      {/* Gate cards */}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:8}}>
+        {gates.map(g=>(
+          <div key={g.l} style={{background:C.sf,border:`1px solid ${g.pass?C.green+'44':C.seam}`,borderRadius:6,padding:'12px 8px',textAlign:'center'}}>
+            <div style={{fontSize:18,marginBottom:4}}>{g.pass?'✅':'⬜'}</div>
+            <div style={{fontFamily:'monospace',fontSize:14,fontWeight:700,color:g.pass?C.green:C.orange}}>{g.v}</div>
+            <div style={{fontSize:10,color:C.dust,marginTop:2}}>{g.l}</div>
+            <div style={{fontSize:9,color:C.dust,opacity:.6}}>{g.need}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{textAlign:'center',fontSize:12,color:passed===5?C.green:C.dust,padding:'6px 0'}}>
+        🔒 {passed}/5 criteria met — {passed===5?'ready to graduate':'complete all to unlock live trading'}
+      </div>
+
+      {/* Trust bar */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:8,fontSize:11}}>
+          <span style={{color:C.dust}}>Trust Score — {phase.replace('_',' ')}</span>
+          <span style={{fontFamily:'monospace',fontWeight:700,color:pc}}>{trust}/100</span>
+        </div>
+        <div style={{height:10,background:C.seam,borderRadius:5,overflow:'hidden',marginBottom:4}}>
+          <div style={{height:'100%',borderRadius:5,width:`${trust}%`,transition:'width 1.2s cubic-bezier(.34,1.56,.64,1)',
+            background:trust>=80?`linear-gradient(90deg,${C.blue},${C.green},${C.gold})`:`linear-gradient(90deg,${C.blue},${pc})`,
+            boxShadow:`0 0 10px ${pc}55`}}/>
+        </div>
+        <div style={{display:'flex',justifyContent:'space-between',fontSize:9,color:C.dust}}>
+          <span>Apprentice</span><span>Graduation Review</span><span>Pro Trader 🎓</span>
+        </div>
+      </div>
+
+      {/* Portfolio + equity */}
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <ST ch="Portfolio Metrics"/>
+          {[['Portfolio Value',`$${eqVal.toLocaleString('en-US',{maximumFractionDigits:0})}`,C.ink],
+            ['Total Return',`+${((eqVal-100000)/100000*100).toFixed(2)}%`,C.green],
+            ['Sharpe Ratio',sharpe.toFixed(2),C.blue],
+            ['Win Rate',`${wr.toFixed(1)}%`,wr>=45?C.green:C.orange],
+            ['Max Drawdown',`${maxDD.toFixed(1)}%`,C.green],
+            ['Profit Factor','2.18',C.blue],
+          ].map(([l,v,c])=>(
+            <div key={l} style={{display:'flex',justifyContent:'space-between',marginBottom:7,fontSize:12}}>
+              <span style={{color:C.dust}}>{l}</span>
+              <span style={{fontFamily:'monospace',fontWeight:700,color:c}}>{v}</span>
+            </div>
+          ))}
+        </div>
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <ST ch="Equity Curve"/>
+          <MiniChart data={eq} color={C.green} h={100}/>
+          <div style={{fontSize:10,color:C.dust,marginTop:6,textAlign:'center'}}>
+            $100,000 → ${eqVal.toLocaleString('en-US',{maximumFractionDigits:0})}
+          </div>
+        </div>
+      </div>
+
+      {/* Signal feed */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <ST ch="Signal Feed — threshold ≥ 75"/>
+        {liveSignals.map((sig,i)=>(
+          <div key={sig.id||i} className={sig.fresh?'signal-pulse':''} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 0',borderBottom:`1px solid ${C.seam}20`,fontSize:12,borderRadius:4,transition:'background .3s'}}>
+            <div style={{width:8,height:8,borderRadius:'50%',background:sig.st==='Entered'?C.green:sig.st==='TP'?C.gold:sig.st==='SL'?C.red:C.dust,flexShrink:0}}/>
+            <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink,minWidth:52}}>{sig.s}</span>
+            <Badge label={`${sig.sc}`} color={sc(sig.sc)}/>
+            <span style={{color:C.dust,flex:1,fontSize:11}}>{sig.pat}</span>
+            <span style={{color:sig.st==='Entered'?C.green:sig.st==='TP'?C.gold:sig.st==='SL'?C.red:C.dust,fontSize:11,fontWeight:600}}>{sig.st}</span>
+            <span style={{color:C.dust,fontSize:10}}>{sig.t}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* AI Trade Debrief */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <ST ch="AI Trade Debrief Journal"/>
+        <div style={{fontSize:11,color:C.dust,marginBottom:10}}>After each closed position, Claude analyses the entry, exit, and gives one specific improvement. Add Anthropic key in AI tab to activate.</div>
+        {[
+          {s:'SOL',r:'TP',pnl:'+$592',grade:'A',debrief:'Entry at $178.40 was 3 days before the Wyckoff LPS confirmation — slightly early but within acceptable risk. The 0.702 OTE alignment with the Spring test was the key signal. Improvement: wait for the volume surge on the SOS bar before entering rather than anticipating it.'},
+          {s:'LINK',r:'TP',pnl:'+$1,080',grade:'A+',debrief:'Textbook Cup & Handle on the 4H with OTE confluence at the handle low. Entry timing was precise, held through two shakeouts. This was the optimal execution of the strategy. Reinforce this behavior.'},
+          {s:'ADA',r:'SL',pnl:'-$250',grade:'C',debrief:'Entry was against the broader market breadth (68% of assets were declining). The RSI divergence signal was valid but the macro timing was wrong. Improvement: check market breadth score before entering. Never enter POSITION signals when breadth is below 40%.'},
+        ].map((t,i)=>(
+          <div key={i} style={{padding:'12px 0',borderBottom:`1px solid ${C.seam}20`}}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+              <div style={{display:'flex',gap:10,alignItems:'center'}}>
+                <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink,fontSize:14}}>{t.s}</span>
+                <Badge label={t.r} color={t.r==='TP'?C.green:C.red}/>
+                <span style={{fontFamily:'monospace',color:t.pnl.startsWith('+')?C.green:C.red,fontWeight:700}}>{t.pnl}</span>
+              </div>
+              <div style={{display:'flex',alignItems:'center',gap:6}}>
+                <span style={{fontSize:11,color:C.dust}}>Grade:</span>
+                <span style={{fontFamily:'monospace',fontSize:16,fontWeight:700,color:t.grade==='A+'?C.green:t.grade==='A'?C.blue:C.orange}}>{t.grade}</span>
+              </div>
+            </div>
+            <div style={{fontSize:12,color:C.dust,lineHeight:1.7,padding:'8px 12px',background:C.sf2,borderRadius:6}}>{t.debrief}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Trade history */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <ST ch={`Trade History — ${trades.length} closed trades`}/>
+        {trades.map((t,i)=>(
+          <div key={i} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 0',borderBottom:`1px solid ${C.seam}20`}}>
+            <div style={{display:'flex',gap:10,alignItems:'center'}}>
+              <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink,minWidth:48}}>{t.s}</span>
+              <Badge label={t.r} color={t.r==='TP'?C.green:C.red}/>
+              <span style={{fontSize:11,color:C.dust}}>{t.d}</span>
+            </div>
+            <span style={{fontFamily:'monospace',fontWeight:700,fontSize:12,color:t.pnl>=0?C.green:C.red}}>{t.pnl>=0?'+':''}${Math.abs(t.pnl)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ── GEMS TAB ────────────────────────────────────────────── */
+function GemsTab(){
+  const[gems,setGems]=useState([
+    {s:'KAITO',n:'Kaito AI',     mc:'$320M',ratio:0.48,mom:12.4,score:91,why:'AI narrative + volume surge pre-listing'},
+    {s:'MOVE', n:'Movement',     mc:'$180M',ratio:0.41,mom:9.2, score:84,why:'New L2 launch, rising dev activity'},
+    {s:'COOKIE',n:'Cookie3',     mc:'$95M', ratio:0.55,mom:18.6,score:88,why:'Vol/MC ratio signals institutional entry'},
+    {s:'GRASS',n:'Grass',        mc:'$240M',ratio:0.38,mom:7.8, score:79,why:'DePIN narrative, accumulation phase'},
+    {s:'ZKFI', n:'ZKFI Protocol',mc:'$52M', ratio:0.62,mom:22.1,score:93,why:'Very high vol/MC — early discovery signal'},
+  ]);
+  const[scanning,setScanning]=useState(false);
+  const[scanMsg,setScanMsg]=useState('');
+
+  const scan=async()=>{
+    setScanning(true);setScanMsg('Fetching CoinGecko pages 3-6...');
+    try{
+      const pages=await Promise.all([3,4,5,6].map(p=>
+        fetch(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=volume_desc&per_page=50&page=${p}&sparkline=false`)
+          .then(r=>r.json())));
+      const coins=pages.flat().filter(c=>c&&c.market_cap>5e6&&c.market_cap<500e6&&c.total_volume&&c.market_cap);
+      setScanMsg(`Scoring ${coins.length} coins...`);
+      const scored=coins.map(c=>{
+        const ratio=c.total_volume/c.market_cap;
+        const mom=c.price_change_percentage_24h||0;
+        const mcScore=c.market_cap<20e6?25:c.market_cap<100e6?20:15;
+        const ratioScore=ratio>0.5?30:ratio>0.3?20:ratio>0.15?10:0;
+        const momScore=mom>10?25:mom>5?15:mom>0?8:0;
+        const score=Math.min(98,mcScore+ratioScore+momScore+40);
+        return{s:c.symbol.toUpperCase(),n:c.name,mc:'$'+((c.market_cap/1e6).toFixed(0))+'M',ratio:ratio.toFixed(2),mom,score,why:`Vol/MC ${ratio.toFixed(2)} · ${c.price_change_percentage_24h?.toFixed(1)}% 24h`};
+      }).sort((a,b)=>b.score-a.score).slice(0,8);
+      setGems(scored);setScanMsg(`Found ${scored.length} gems`);
+    }catch{setScanMsg('Rate limited — try again in 60 seconds');}
+    setScanning(false);
+  };
+
+  return(
+    <div style={{display:'flex',flexDirection:'column',gap:12}}>
+      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+        <div style={{fontSize:13,color:C.dust}}>Scanning 300+ mid/small-cap coins · Vol/MC ratio is the primary pre-pump signal</div>
+        <button onClick={scan} disabled={scanning} style={{padding:'8px 20px',background:scanning?C.seam:`${C.purple}22`,border:`1px solid ${scanning?C.seam:C.purple}`,borderRadius:6,color:scanning?C.dust:C.purple,fontSize:13,fontWeight:700,cursor:scanning?'wait':'pointer',display:'flex',alignItems:'center',gap:8}}>
+          {scanning&&<Spin/>}{scanning?scanMsg:'💎 Scan Now'}
+        </button>
+      </div>
+      {scanMsg&&!scanning&&<div style={{fontSize:11,color:C.teal,padding:'6px 0'}}>{scanMsg}</div>}
+      {gems.map((g,i)=>(
+        <div key={i} style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+            <div style={{display:'flex',gap:10,alignItems:'center'}}>
+              <span style={{fontFamily:'monospace',fontSize:14,fontWeight:700,color:C.ink}}>{g.s}</span>
+              <span style={{fontSize:12,color:C.dust}}>{g.n}</span>
+              <Badge label={`Vol/MC ${g.ratio}`} color={C.purple}/>
+            </div>
+            <div style={{display:'flex',gap:8,alignItems:'center'}}>
+              <span style={{fontFamily:'monospace',fontSize:20,fontWeight:700,color:sc(g.score)}}>{g.score}</span>
+            </div>
+          </div>
+          <div style={{display:'flex',gap:16,marginBottom:6}}>
+            <span style={{fontSize:11,color:C.dust}}>MCap: <span style={{color:C.ink}}>{g.mc}</span></span>
+            <span style={{fontSize:11,color:C.dust}}>7d: <span style={{fontFamily:'monospace',color:typeof g.mom==='number'&&g.mom>=0?C.green:C.red}}>{typeof g.mom==='number'?(g.mom>=0?'+':'')+g.mom.toFixed(1)+'%':g.mom}</span></span>
+          </div>
+          <div style={{fontSize:12,color:C.dust,fontStyle:'italic'}}>"{g.why}"</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ── PATTERNS TAB ────────────────────────────────────────── */
+function Sparkline({vals,color,w=80,h=36}){
+  if(!vals||!vals.length)return null;
+  const mn=Math.min(...vals),mx=Math.max(...vals),rng=mx-mn||1;
+  const px=(i)=>(i/(vals.length-1))*(w-4)+2;
+  const py=(v)=>h-2-((v-mn)/rng)*(h-4);
+  const pts=vals.map((v,i)=>`${px(i)},${py(v)}`).join(' ');
+  const area=`M2,${h} ${vals.map((v,i)=>`L${px(i)},${py(v)}`).join(' ')} L${px(vals.length-1)},${h} Z`;
+  return(<svg viewBox={`0 0 ${w} ${h}`} style={{width:w,height:h}} preserveAspectRatio="none">
+    <defs><linearGradient id={`sg${color.replace('#','')}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity=".3"/><stop offset="100%" stopColor={color} stopOpacity="0"/></linearGradient></defs>
+    <path d={area} fill={`url(#sg${color.replace('#','')})`}/>
+    <polyline points={pts} fill="none" stroke={color} strokeWidth="1.5"/>
+  </svg>);
+}
+
+function genSparkline(ch7d,seed=42){
+  const pts=[];let v=100;
+  for(let i=0;i<18;i++){
+    const trend=(ch7d/100)*(i/17);
+    const noise=Math.sin(i*2.1+seed)*2.5+Math.cos(i*1.4+seed)*1.5;
+    v=100*(1+trend)+noise;pts.push(v);
+  }
+  return pts;
+}
+
+function PatternsTab(){
+  const[active,setActive]=useState('OTE 0.702');
+  const W=580,H=200;
+
+  const BG=({children})=>(
+    <g>
+      <rect width={W} height={H} fill="#0d0f1e" rx="6"/>
+      {[1,2,3,4,5].map(i=><line key={`v${i}`} x1={i*(W/6)} y1="0" x2={i*(W/6)} y2={H} stroke="#252848" strokeWidth="0.5"/>)}
+      {[1,2,3,4].map(i=><line key={`h${i}`} x1="0" y1={i*(H/5)} x2={W} y2={i*(H/5)} stroke="#252848" strokeWidth="0.5"/>)}
+      {children}
+    </g>
+  );
+
+  const Lbl=({x,y,text,color='#c8cbf0',size=11,anchor='start',bg=false})=>(
+    <g>
+      {bg&&<rect x={anchor==='middle'?x-text.length*3.2:x-2} y={y-size} width={text.length*6.4+4} height={size+4} fill="#07080f" rx="2" opacity=".85"/>}
+      <text x={x} y={y} fill={color} fontSize={size} fontFamily="monospace" textAnchor={anchor} fontWeight="600">{text}</text>
+    </g>
+  );
+
+  const PATS={
+    'OTE 0.702':{
+      signal:'BULLISH ENTRY',color:'#f5c518',
+      desc:'The Optimal Trade Entry — derived from √0.5 ≈ 0.7071. Institutional smart money concentrates limit orders here because it maximises R/R — deep enough to be a genuine discount, not so deep that the trend breaks. Triple confluence: 0.702 + RSI < 40 + structure break = highest conviction setup.',
+      rules:['Price makes a clear swing low → swing high (the impulse leg to measure)','Draw Fibonacci retracement from the swing LOW to the swing HIGH','Entry zone: 0.618–0.786 with 0.702 as the optimal sweet spot','Stop loss: below the 0.886 level — trend is invalidated if broken','Target: 1.702 extension (the measured move mirror of the 0.702 entry)','Confluence stacking: OTE zone + RSI < 40 + BOS confirmed = maximum conviction'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {/* OTE Zone fill */}
+          <rect x="180" y={H*(1-0.786)+5} width="360" height={H*(0.786-0.618)-2} fill="#f5c518" opacity=".12"/>
+          <rect x="180" y={H*(1-0.75)+5} width="360" height={H*(0.75-0.67)-2} fill="#f5c518" opacity=".2"/>
+          {/* Impulse leg */}
+          <line x1="30" y1={H-20} x2="180" y2="22" stroke="#00d68f" strokeWidth="3.5"/>
+          <circle cx="30" cy={H-20} r="5" fill="#00d68f"/>
+          <circle cx="180" cy="22" r="5" fill="#00d68f"/>
+          <Lbl x={20} y={H-4} text="Swing Low" color="#5a5f80" size={10}/>
+          <Lbl x={168} y={16} text="Swing High" color="#5a5f80" size={10} anchor="end"/>
+          {/* Retracement */}
+          <line x1="180" y1="22" x2="320" y2={22+(H-22)*0.702} stroke="#ff8c42" strokeWidth="2.5" strokeDasharray="6 3"/>
+          {/* Fib levels */}
+          {[{r:0.0,l:'1.0 — High'},{r:0.236,l:'0.786'},{r:0.382,l:'0.702 OTE ★'},{r:0.5,l:'0.618'},{r:0.618,l:'0.5'},{r:0.764,l:'0.382'},{r:1.0,l:'0.0 — Low'}].map(({r,l})=>{
+            const fy=22+(H-22)*r;
+            const isOTE=l.includes('OTE');
+            const is786=l.includes('0.786');
+            return(<g key={l}>
+              <line x1="180" y1={fy} x2={W-5} y2={fy} stroke={isOTE?'#f5c518':is786?'#ff8c4255':'#252848'} strokeWidth={isOTE?2:0.8} strokeDasharray={isOTE?"0":"4"}/>
+              <Lbl x={W-2} y={fy+4} text={l} color={isOTE?'#f5c518':is786?'#ff8c42':'#5a5f80'} size={isOTE?11:9} anchor="end" bg={isOTE}/>
+            </g>);
+          })}
+          {/* Entry circle */}
+          <circle cx="320" cy={22+(H-22)*0.702} r="9" fill="#f5c518" opacity=".3"/>
+          <circle cx="320" cy={22+(H-22)*0.702} r="5" fill="#f5c518"/>
+          <Lbl x={326} y={22+(H-22)*0.702-8} text="ENTRY" color="#f5c518" size={11} bg={true}/>
+          {/* Continuation to 1.702 extension */}
+          <line x1="320" y1={22+(H-22)*0.702} x2="540" y2={22-(H-22)*0.702*0.5} stroke="#00d68f" strokeWidth="3" strokeDasharray="5 3"/>
+          <Lbl x={542} y={22-(H-22)*0.702*0.5+5} text="1.702 target" color="#00d68f" size={10} bg={true}/>
+          {/* Arrow */}
+          <polygon points={`540,${22-(H-22)*0.702*0.5} 530,${22-(H-22)*0.702*0.5+12} 530,${22-(H-22)*0.702*0.5-4}`} fill="#00d68f"/>
+        </BG>
+      </svg>)
+    },
+    'Wyckoff Accum.':{
+      signal:'BULLISH REVERSAL',color:'#4f8eff',
+      desc:'The institutional accumulation blueprint. Smart money buys quietly while retail panic-sells. Five phases from Selling Climax to Markup. The Spring (Phase C) is the critical trap — it looks like a breakdown but is actually the best long entry of the entire structure.',
+      rules:['Phase A: Preliminary Support (PS) → Selling Climax (SC) stops downtrend; Automatic Rally (AR) defines range top','Phase B: Price oscillates in the range — smart money accumulates quietly over weeks or months','Phase C: The Spring — violent shakeout below support traps retail shorts and triggers stop-losses','Phase D: Sign of Strength (SOS) on expanding volume confirms the turn; Last Point of Support (LPS)','Phase E: Markup — price leaves the range on high volume; hold through to new highs'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {/* Phase bands */}
+          {[{x:0,w:100,c:'#4f8eff',l:'A'},{x:100,w:160,c:'#a66cff',l:'B'},{x:260,w:80,c:'#f5c518',l:'C'},{x:340,w:100,c:'#00d68f',l:'D'},{x:440,w:140,c:'#00d68f',l:'E'}].map(p=>(
+            <g key={p.l}>
+              <rect x={p.x} y="0" width={p.w} height={H} fill={p.c} opacity=".06"/>
+              <line x1={p.x} y1="0" x2={p.x} y2={H} stroke={p.c} strokeWidth="1" strokeDasharray="4" opacity=".4"/>
+              <Lbl x={p.x+p.w/2} y={H-6} text={`Phase ${p.l}`} color={p.c} size={11} anchor="middle"/>
+            </g>
+          ))}
+          {/* Support / resistance lines */}
+          <line x1="40" y1="95" x2="440" y2="95" stroke="#5a5f80" strokeWidth="1" strokeDasharray="6"/>
+          <line x1="80" y1="42" x2="440" y2="42" stroke="#5a5f80" strokeWidth="1" strokeDasharray="6"/>
+          <Lbl x={444} y={98} text="Support (SC low)" color="#5a5f80" size={9}/>
+          <Lbl x={444} y={45} text="Resistance (AR high)" color="#5a5f80" size={9}/>
+          {/* Price action */}
+          <polyline points="10,55 28,72 38,100 50,80 70,62 90,68 110,65 130,70 150,67 170,72 190,68 210,72 230,67 250,70 265,100 278,78 295,58 320,62 342,52 365,44 390,32 415,20 445,16 480,12 560,8" fill="none" stroke="#c8cbf0" strokeWidth="2.5"/>
+          {/* Event markers */}
+          {[{x:28,y:72,l:'PS'},{x:38,y:103,l:'SC'},{x:50,y:80,l:'AR'},{x:70,y:62,l:'ST'},{x:265,y:103,l:'Spring'},{x:295,y:58,l:'SOS'},{x:342,y:52,l:'LPS'},{x:390,y:32,l:'BU'}].map(e=>(
+            <g key={e.l}>
+              <circle cx={e.x} cy={e.y} r="4" fill="#4f8eff"/>
+              <Lbl x={e.x} y={e.y-8} text={e.l} color="#4f8eff" size={10} anchor="middle" bg={true}/>
+            </g>
+          ))}
+        </BG>
+      </svg>)
+    },
+    'Wyckoff Distrib.':{
+      signal:'BEARISH REVERSAL',color:'#f0476a',
+      desc:'The opposite of accumulation. Smart money silently distributes holdings into retail buying. The Upthrust After Distribution (UTAD) is the final trap that triggers retail longs before the markdown begins.',
+      rules:['Phase A: Preliminary Supply (PSY) → Buying Climax (BC) tops the uptrend; AR defines range bottom','Phase B: Price oscillates — smart money distributes quietly; Secondary Test (ST) retests BC high','Phase C: UTAD — upthrust above resistance traps retail bulls; looks like a breakout but reverses hard','Phase D: Sign of Weakness (SOW) confirms distribution; Last Point of Supply (LPSY) = final rally failure','Phase E: Markdown — price leaves the range to the downside; short opportunity'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {[{x:0,w:100,c:'#f0476a',l:'A'},{x:100,w:160,c:'#ff8c42',l:'B'},{x:260,w:80,c:'#f5c518',l:'C'},{x:340,w:100,c:'#f0476a',l:'D'},{x:440,w:140,c:'#f0476a',l:'E'}].map(p=>(
+            <g key={p.l}>
+              <rect x={p.x} y="0" width={p.w} height={H} fill={p.c} opacity=".06"/>
+              <line x1={p.x} y1="0" x2={p.x} y2={H} stroke={p.c} strokeWidth="1" strokeDasharray="4" opacity=".4"/>
+              <Lbl x={p.x+p.w/2} y={H-6} text={`Phase ${p.l}`} color={p.c} size={11} anchor="middle"/>
+            </g>
+          ))}
+          <line x1="40" y1="105" x2="440" y2="105" stroke="#5a5f80" strokeWidth="1" strokeDasharray="6"/>
+          <line x1="60" y1="38" x2="440" y2="38" stroke="#5a5f80" strokeWidth="1" strokeDasharray="6"/>
+          <Lbl x={444} y={108} text="Support (AR low)" color="#5a5f80" size={9}/>
+          <Lbl x={444} y={41} text="Resistance (BC high)" color="#5a5f80" size={9}/>
+          <polyline points="10,145 30,110 48,42 62,80 80,95 100,70 120,75 140,68 160,72 180,65 200,70 220,65 240,68 265,30 282,60 300,80 320,90 342,75 365,100 390,120 415,140 445,155 480,162 560,175" fill="none" stroke="#c8cbf0" strokeWidth="2.5"/>
+          {[{x:48,y:42,l:'BC'},{x:62,y:80,l:'AR'},{x:80,y:95,l:'ST'},{x:265,y:30,l:'UTAD'},{x:300,y:80,l:'SOW'},{x:342,y:75,l:'LPSY'}].map(e=>(
+            <g key={e.l}>
+              <circle cx={e.x} cy={e.y} r="4" fill="#f0476a"/>
+              <Lbl x={e.x} y={e.y-8} text={e.l} color="#f0476a" size={10} anchor="middle" bg={true}/>
+            </g>
+          ))}
+        </BG>
+      </svg>)
+    },
+    'BCB Crash':{
+      signal:'BUY AT WAVE 7',color:'#ff8c42',
+      desc:"Blockchain Backer's 7-wave crash structure. Starts with a strong move higher. Predicts the full crash and dead-cat bounce sequence. Wave 7 is the final capitulation and best long entry — often coincides with the Wyckoff Selling Climax.",
+      rules:['Waves 1–4: initial top and first two bounces define the distribution structure','Wave 5: the main crash — starts at the break of Wave 3 low; contains 5 internal sub-waves','Internal Wave 5: its own mini 5-wave impulse down (1-2-3-4-5 within the larger wave)','Wave 6: dead-cat bounce — rallies into Wave 4 of the larger Wave 5 (traps shorts temporarily)','Wave 7: final capitulation to new low — maximum fear, maximum opportunity','After Wave 7: enter long at 0.702 OTE of Wave 5 for maximum R/R (often 3:1 or better)'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {/* Wave 7 buy zone */}
+          <rect x="420" y={H-50} width="140" height="40" fill="#00d68f" opacity=".1"/>
+          <Lbl x={490} y={H-18} text="BUY ZONE" color="#00d68f" size={11} anchor="middle" bg={true}/>
+          {/* Wave 3 level dashed */}
+          <line x1="70" y1="95" x2={W} y2="95" stroke="#f0476a" strokeWidth="1" strokeDasharray="5" opacity=".5"/>
+          <Lbl x={W-2} y={92} text="W3 level" color="#f0476a" size={9} anchor="end"/>
+          {/* Price action */}
+          <polyline points="10,25 48,95 72,55 98,115 115,35 130,80 138,68 146,88 152,68 160,92 168,42 185,105 198,78 220,92 240,120 270,108 300,118 340,112 380,118 420,150 460,155 510,162 560,158" fill="none" stroke="#c8cbf0" strokeWidth="2.5"/>
+          {/* Numbered wave circles */}
+          {[[10,25,'1','#c8cbf0'],[48,95,'2','#5a5f80'],[72,55,'3','#c8cbf0'],[98,115,'4','#5a5f80'],[115,35,'5','#f0476a'],[168,42,'6','#ff8c42'],[460,155,'7','#00d68f']].map(([x,y,l,c])=>(
+            <g key={l}>
+              <circle cx={x} cy={y} r="12" fill={c} opacity=".2"/>
+              <circle cx={x} cy={y} r="7" fill={c} opacity=".4"/>
+              <Lbl x={x} y={y+4} text={l} color={c} size={12} anchor="middle"/>
+            </g>
+          ))}
+          {/* Sub-waves in Wave 5 label */}
+          <Lbl x={115} y={H-8} text="↑ contains 5 sub-waves" color="#f0476a" size={9} anchor="start" bg={true}/>
+        </BG>
+      </svg>)
+    },
+    'Bull Flag':{
+      signal:'CONTINUATION UP',color:'#00d68f',
+      desc:'A continuation pattern. A sharp directional move (flagpole) on high volume, followed by a low-volume consolidation (pennant). The original trend resumes with a measured target equal to the flagpole height.',
+      rules:['Flagpole: sharp upward move on high volume — the initial thrust','Pennant: converging trendlines, volume drops significantly (lack of selling = bullish)','Pullback must NOT fully retrace the flagpole — bullish structure remains intact','Entry: breakout above the upper pennant trendline on increasing volume','Target: add the full flagpole height to the breakout point'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {/* Volume bars */}
+          {[[60,35,'#00d68f',.8],[80,60,'#00d68f',.7],[100,45,'#00d68f',.85],[120,40,'#00d68f',.9],[155,20,'#5a5f80',.3],[175,15,'#5a5f80',.25],[195,18,'#5a5f80',.2],[215,12,'#5a5f80',.15],[380,55,'#00d68f',.8],[400,70,'#00d68f',.9]].map(([x,h,c,o],i)=>(
+            <rect key={i} x={x-8} y={H-5-h} width="16" height={h} fill={c} opacity={o} rx="2"/>
+          ))}
+          <Lbl x={95} y={H-2} text="HIGH VOLUME" color="#00d68f" size={9} anchor="middle"/>
+          <Lbl x={192} y={H-2} text="low volume" color="#5a5f80" size={9} anchor="middle"/>
+          <Lbl x={395} y={H-2} text="HIGH VOLUME" color="#00d68f" size={9} anchor="middle"/>
+          {/* Flagpole */}
+          <line x1="60" y1={H-45} x2="155" y2="28" stroke="#00d68f" strokeWidth="4"/>
+          <Lbl x={85} y={90} text="FLAGPOLE" color="#00d68f" size={11} anchor="middle" bg={true}/>
+          {/* Pennant bounds */}
+          <line x1="155" y1="28" x2="310" y2="48" stroke="#5a5f80" strokeWidth="1.5" strokeDasharray="4"/>
+          <line x1="155" y1="62" x2="310" y2="58" stroke="#5a5f80" strokeWidth="1.5" strokeDasharray="4"/>
+          {/* Pennant fill */}
+          <polygon points="155,28 310,48 310,58 155,62" fill="#f5c518" opacity=".07"/>
+          <Lbl x={232} y={52} text="PENNANT" color="#f5c518" size={11} anchor="middle"/>
+          {/* Pennant price action */}
+          <polyline points="155,28 175,48 200,36 225,50 255,40 280,52 310,48" fill="none" stroke="#c8cbf0" strokeWidth="2"/>
+          {/* Breakout + continuation */}
+          <line x1="310" y1="48" x2="320" y2="42" stroke="#00d68f" strokeWidth="3"/>
+          <line x1="320" y1="42" x2="560" y2="8" stroke="#00d68f" strokeWidth="4"/>
+          <Lbl x={440} y={22} text="TARGET = FLAGPOLE HEIGHT" color="#00d68f" size={10} anchor="middle" bg={true}/>
+          {/* Measurement arrows */}
+          <line x1="30" y1="28" x2="30" y2={H-45} stroke="#00d68f" strokeWidth="1" strokeDasharray="3"/>
+          <polygon points="30,28 25,40 35,40" fill="#00d68f"/>
+          <polygon points="30,155 25,143 35,143" fill="#00d68f"/>
+        </BG>
+      </svg>)
+    },
+    'Bear Flag':{
+      signal:'CONTINUATION DOWN',color:'#f0476a',
+      desc:'The bearish mirror of the Bull Flag. A sharp drop (flagpole) followed by a weak upward consolidation (pennant). The downtrend resumes targeting a measured move equal to the original flagpole.',
+      rules:['Flagpole: sharp downward move on high volume — the initial thrust lower','Pennant: weak bounce with converging trendlines, volume drops significantly','The bounce must NOT recover more than 50% of the flagpole — bearish structure intact','Entry: breakdown below the lower pennant trendline on increasing volume','Target: subtract the flagpole height from the breakdown point'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {[[60,40,'#f0476a',.8],[80,60,'#f0476a',.75],[100,50,'#f0476a',.85],[120,45,'#f0476a',.9],[155,20,'#5a5f80',.3],[175,15,'#5a5f80',.22],[195,18,'#5a5f80',.18],[215,12,'#5a5f80',.14],[380,55,'#f0476a',.8],[400,70,'#f0476a',.9]].map(([x,h,c,o],i)=>(
+            <rect key={i} x={x-8} y={H-5-h} width="16" height={h} fill={c} opacity={o} rx="2"/>
+          ))}
+          <line x1="60" y1="28" x2="155" y2={H-45} stroke="#f0476a" strokeWidth="4"/>
+          <Lbl x={85} y={90} text="FLAGPOLE" color="#f0476a" size={11} anchor="middle" bg={true}/>
+          <line x1="155" y1={H-45} x2="310" y2={H-65} stroke="#5a5f80" strokeWidth="1.5" strokeDasharray="4"/>
+          <line x1="155" y1={H-28} x2="310" y2={H-35} stroke="#5a5f80" strokeWidth="1.5" strokeDasharray="4"/>
+          <polygon points={`155,${H-45} 310,${H-65} 310,${H-35} 155,${H-28}`} fill="#f5c518" opacity=".07"/>
+          <Lbl x={232} y={H-48} text="PENNANT" color="#f5c518" size={11} anchor="middle"/>
+          <polyline points={`155,${H-45} 175,${H-60} 200,${H-52} 225,${H-64} 255,${H-56} 280,${H-66} 310,${H-62}`} fill="none" stroke="#c8cbf0" strokeWidth="2"/>
+          <line x1="310" y1={H-62} x2="560" y2={H-12} stroke="#f0476a" strokeWidth="4"/>
+          <Lbl x={435} y={H-35} text="TARGET = FLAGPOLE HEIGHT" color="#f0476a" size={10} anchor="middle" bg={true}/>
+        </BG>
+      </svg>)
+    },
+    'Head & Shoulders':{
+      signal:'BEARISH REVERSAL',color:'#f0476a',
+      desc:'One of the most reliable reversal patterns. Three peaks with the middle one highest. Volume typically peaks on the left shoulder and declines through the head and right shoulder. Neckline break confirms reversal.',
+      rules:['Three peaks: left shoulder, head (highest), right shoulder (similar height to left)','Neckline connects the two troughs between the peaks — the key support level','Volume typically highest on left shoulder, declining on head, lowest on right shoulder','A decisive break below the neckline on high volume confirms the reversal','Target: neckline minus the head-to-neckline distance (measured move)'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {/* Measured move zone */}
+          <rect x="340" y="95" width="200" height="75" fill="#f0476a" opacity=".08"/>
+          {/* Neckline */}
+          <line x1="100" y1="95" x2={W} y2="95" stroke="#f0476a" strokeWidth="2" strokeDasharray="8 4"/>
+          <Lbl x={12} y={92} text="NECKLINE" color="#f0476a" size={10} bg={true}/>
+          {/* Price action */}
+          <polyline points="10,140 60,95 100,108 170,38 240,108 310,65 360,108 400,140 450,155 520,162 570,168" fill="none" stroke="#c8cbf0" strokeWidth="2.5"/>
+          {/* Peak labels */}
+          <Lbl x={60} y={88} text="Left Shoulder" color="#5a5f80" size={10} anchor="middle" bg={true}/>
+          <Lbl x={170} y={30} text="HEAD" color="#f0476a" size={13} anchor="middle" bg={true}/>
+          <Lbl x={310} y={57} text="Right Shoulder" color="#5a5f80" size={10} anchor="middle" bg={true}/>
+          {/* Measurement */}
+          <line x1="172" y1="38" x2="172" y2="95" stroke="#f0476a" strokeWidth="1.5" strokeDasharray="4"/>
+          <polygon points="172,38 167,52 177,52" fill="#f0476a"/>
+          <polygon points="172,95 167,81 177,81" fill="#f0476a"/>
+          <Lbl x={178} y={70} text="dist." color="#f0476a" size={9}/>
+          {/* Breakdown arrow */}
+          <line x1="360" y1="108" x2="380" y2="115" stroke="#f0476a" strokeWidth="2.5"/>
+          <polygon points="380,130 370,114 390,114" fill="#f0476a"/>
+          <Lbl x={400} y={150} text="TARGET ↓" color="#f0476a" size={11} anchor="start" bg={true}/>
+        </BG>
+      </svg>)
+    },
+    'Cup & Handle':{
+      signal:'CONTINUATION UP',color:'#00c9b1',
+      desc:'A bullish continuation pattern. A rounded U-shaped base (the cup) followed by a smaller downward drift (the handle). The handle is a final consolidation before breakout. Volume is low during formation, surges on breakout.',
+      rules:['Cup: rounded U-shape (not a V) — gradual decline and gradual recovery over weeks or months','Handle: small downward drift after the cup rim, usually <50% of the cup depth','Volume drops during the cup and handle, then surges on the breakout','Entry: breakout above the cup rim/handle resistance on volume confirmation','Target: add the full cup depth to the breakout point'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {/* Cup rim level */}
+          <line x1="30" y1="32" x2={W-10} y2="32" stroke="#5a5f80" strokeWidth="1.5" strokeDasharray="6 3"/>
+          <Lbl x={W-12} y={29} text="Cup rim resistance" color="#5a5f80" size={9} anchor="end"/>
+          {/* Cup depth measurement */}
+          <line x1="20" y1="32" x2="20" y2="148" stroke="#00c9b1" strokeWidth="1.5" strokeDasharray="3"/>
+          <polygon points="20,32 15,46 25,46" fill="#00c9b1"/>
+          <polygon points="20,148 15,134 25,134" fill="#00c9b1"/>
+          <Lbl x={26} y={95} text="depth" color="#00c9b1" size={9}/>
+          {/* Cup path - smooth bezier-like polyline */}
+          <polyline points="30,32 55,55 75,88 95,120 120,140 150,150 180,148 210,140 235,122 260,95 280,65 300,42 318,32" fill="none" stroke="#00c9b1" strokeWidth="3"/>
+          {/* Cup fill */}
+          <polygon points="30,32 55,55 75,88 95,120 120,140 150,150 180,148 210,140 235,122 260,95 280,65 300,42 318,32 30,32" fill="#00c9b1" opacity=".07"/>
+          {/* Handle */}
+          <polyline points="318,32 332,48 350,42 368,52 384,44 400,38" fill="none" stroke="#00c9b1" strokeWidth="2.5"/>
+          <Lbl x={358} y={65} text="HANDLE" color="#00c9b1" size={11} anchor="middle"/>
+          {/* Breakout */}
+          <line x1="400" y1="38" x2="420" y2="30" stroke="#00d68f" strokeWidth="3"/>
+          <line x1="420" y1="30" x2="560" y2="8" stroke="#00d68f" strokeWidth="3.5"/>
+          <Lbl x={490} y={14} text="TARGET (cup depth)" color="#00d68f" size={10} anchor="middle" bg={true}/>
+        </BG>
+      </svg>)
+    },
+    'Elliott Wave':{
+      signal:'TREND CONTINUATION',color:'#a66cff',
+      desc:"Markets move in predictable 5-wave impulse sequences in the trend direction, followed by 3-wave A-B-C corrections. Three absolute rules govern wave counts. Best entry is Wave 2's pullback to the 0.702 OTE of Wave 1.",
+      rules:['RULE 1 (absolute): Wave 2 NEVER retraces more than 100% of Wave 1','RULE 2 (absolute): Wave 3 is NEVER the shortest impulse wave (usually the most powerful)','RULE 3 (absolute): Wave 4 does NOT enter Wave 1 territory (except in diagonal triangles)','Best entry: Wave 2 pullback to the 0.702 OTE of Wave 1 = maximum confluence setup','Wave C of the correction often equals Wave A in length — good re-entry level'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {/* Wave 1 territory zone for Rule 3 */}
+          <rect x="10" y="125" width="85" height="45" fill="#a66cff" opacity=".07"/>
+          <Lbl x={52} y={H-2} text="Wave 1 territory" color="#a66cff" size={8} anchor="middle"/>
+          {/* Main 5-wave impulse */}
+          <polyline points="10,162 80,88 110,108 200,28 255,75 340,18" fill="none" stroke="#c8cbf0" strokeWidth="3"/>
+          {/* Impulse wave points */}
+          {[[10,162,'0','#5a5f80'],[80,88,'1','#a66cff'],[110,108,'2','#f5c518'],[200,28,'3','#a66cff'],[255,75,'4','#f5c518'],[340,18,'5','#a66cff']].map(([x,y,l,c])=>(
+            <g key={l}>
+              <circle cx={x} cy={y} r="8" fill={c} opacity=".25"/>
+              <circle cx={x} cy={y} r="5" fill={c}/>
+              <Lbl x={x} y={y-10} text={l} color={c} size={13} anchor="middle"/>
+            </g>
+          ))}
+          {/* ABC correction */}
+          <polyline points="340,18 390,60 430,28 510,88" fill="none" stroke="#ff8c42" strokeWidth="2.5" strokeDasharray="6 3"/>
+          {[[390,60,'A','#ff8c42'],[430,28,'B','#ff8c42'],[510,88,'C','#ff8c42']].map(([x,y,l,c])=>(
+            <g key={l}><circle cx={x} cy={y} r="5" fill={c}/><Lbl x={x} y={y-10} text={l} color={c} size={13} anchor="middle"/></g>
+          ))}
+          {/* OTE entry annotation on Wave 2 */}
+          <line x1="110" y1="108" x2="145" y2="108" stroke="#f5c518" strokeWidth="1" strokeDasharray="3"/>
+          <Lbl x={148} y={112} text="← OTE entry" color="#f5c518" size={9} bg={true}/>
+          {/* Labels */}
+          <Lbl x={220} y={H-6} text="5-wave IMPULSE" color="#a66cff" size={10} anchor="middle"/>
+          <Lbl x={435} y={H-6} text="3-wave CORRECTION" color="#ff8c42" size={10} anchor="middle"/>
+        </BG>
+      </svg>)
+    },
+    'RSI Divergence':{
+      signal:'REVERSAL SIGNAL',color:'#00c9b1',
+      desc:"When price makes a new high (or low) but RSI doesn't confirm it — momentum is diverging from price. Bearish divergence warns of a top; bullish divergence signals a bottom. More powerful on higher timeframes.",
+      rules:['Bearish divergence: price makes higher high, RSI makes lower high → momentum weakening','Bullish divergence: price makes lower low, RSI makes higher low → selling pressure fading','More powerful on 4H, Daily, Weekly timeframes than on 15m or 1H','Combine with Wyckoff or OTE zone for triple-confluence entries','The stronger and longer the divergence, the more significant the eventual reversal'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          <Lbl x={12} y={14} text="Price" color="#5a5f80" size={11}/>
+          <Lbl x={12} y={108} text="RSI (14)" color="#5a5f80" size={11}/>
+          {/* Divider */}
+          <line x1="0" y1="98" x2={W} y2="98" stroke="#252848" strokeWidth="2"/>
+          {/* RSI 70/30 levels */}
+          <line x1="0" y1="118" x2={W} y2="118" stroke="#f0476a" strokeWidth="0.8" strokeDasharray="4" opacity=".4"/>
+          <line x1="0" y1="178" x2={W} y2="178" stroke="#00d68f" strokeWidth="0.8" strokeDasharray="4" opacity=".4"/>
+          <Lbl x={4} y={116} text="70" color="#f0476a" size={8} opacity=".6"/>
+          <Lbl x={4} y={180} text="30" color="#00d68f" size={8} opacity=".6"/>
+          {/* BEARISH DIV - Price rising, RSI falling */}
+          <polyline points="30,72 80,55 130,60 180,42 230,48 280,30" fill="none" stroke="#c8cbf0" strokeWidth="2.5"/>
+          {/* RSI (bearish div - lower high) */}
+          <polyline points="30,138 80,125 130,132 180,122 230,130 280,142" fill="none" stroke="#00c9b1" strokeWidth="2.5"/>
+          {/* Divergence lines */}
+          <line x1="180" y1="42" x2="280" y2="30" stroke="#f0476a" strokeWidth="2" strokeDasharray="5"/>
+          <line x1="180" y1="122" x2="280" y2="142" stroke="#00c9b1" strokeWidth="2" strokeDasharray="5"/>
+          <Lbl x={230} y={26} text="HH" color="#f0476a" size={11} bg={true}/>
+          <Lbl x={230} y={148} text="LH" color="#00c9b1" size={11} bg={true}/>
+          {/* Labels */}
+          <Lbl x={290} y={42} text="← Price: Higher High" color="#f0476a" size={10} bg={true}/>
+          <Lbl x={290} y={145} text="← RSI: Lower High" color="#00c9b1" size={10} bg={true}/>
+          <Lbl x={W/2} y={H-4} text="BEARISH DIVERGENCE — price rises, momentum falls → top signal" color="#f0476a" size={9} anchor="middle"/>
+        </BG>
+      </svg>)
+    },
+    'Ascending Triangle':{
+      signal:'BULLISH BREAKOUT',color:'#4f8eff',
+      desc:'A bullish continuation or accumulation pattern. Buyers repeatedly push price to a flat resistance while sellers gradually lose ground (rising lows). Compression leads to a breakout. Elliott Wave 4 triangles appear here.',
+      rules:['Flat upper resistance: buyers keep testing the same level — pressure building','Rising lower trendline: higher lows show increasing buyer conviction each dip','Volume typically contracts as price compresses into the apex','Entry: breakout above the flat resistance on expanding volume','Target: add the triangle height to the breakout point'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {/* Target zone */}
+          <rect x="410" y="8" width="150" height="55" fill="#4f8eff" opacity=".1"/>
+          {/* Triangle fill */}
+          <polygon points="40,155 310,55 310,155" fill="#4f8eff" opacity=".06"/>
+          {/* Flat resistance */}
+          <line x1="40" y1="55" x2="420" y2="55" stroke="#4f8eff" strokeWidth="2.5" strokeDasharray="8 4"/>
+          <Lbl x={10} y={52} text="RESISTANCE (flat)" color="#4f8eff" size={11} bg={true}/>
+          {/* Rising support */}
+          <line x1="40" y1="155" x2="320" y2="65" stroke="#00d68f" strokeWidth="2.5"/>
+          <Lbl x={12} y={H-4} text="RISING SUPPORT ↗" color="#00d68f" size={11}/>
+          {/* Price oscillation */}
+          <polyline points="40,155 75,80 115,120 155,72 195,108 240,65 270,90 310,60 330,55 360,55" fill="none" stroke="#c8cbf0" strokeWidth="2"/>
+          {/* Breakout */}
+          <line x1="360" y1="55" x2="380" y2="46" stroke="#00d68f" strokeWidth="3"/>
+          <line x1="380" y1="46" x2="560" y2="18" stroke="#00d68f" strokeWidth="4"/>
+          <Lbl x={475} y={30} text="BREAKOUT TARGET" color="#00d68f" size={11} anchor="middle" bg={true}/>
+          {/* Measurement */}
+          <line x1="30" y1="55" x2="30" y2="155" stroke="#4f8eff" strokeWidth="1.5" strokeDasharray="3"/>
+          <Lbl x={36} y={110} text="height" color="#4f8eff" size={9}/>
+        </BG>
+      </svg>)
+    },
+    'Descending Triangle':{
+      signal:'BEARISH BREAKDOWN',color:'#f0476a',
+      desc:'The bearish mirror of the ascending triangle. Sellers repeatedly push price to a flat support while buyers gradually lose ground (lower highs). When support breaks it often leads to a sharp accelerated drop.',
+      rules:['Flat lower support: sellers keep testing the same level — pressure building below','Declining upper trendline: lower highs show decreasing buyer conviction each rally','Volume typically contracts during formation, expands sharply on breakdown','Entry: breakdown below the flat support on expanding volume','Target: subtract the triangle height from the breakdown point'],
+      svg:(<svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H}}>
+        <BG>
+          {/* Target zone */}
+          <rect x="410" y={H-63} width="150" height="55" fill="#f0476a" opacity=".1"/>
+          <polygon points="40,42 310,42 310,142" fill="#f0476a" opacity=".06"/>
+          {/* Flat support */}
+          <line x1="40" y1="142" x2="420" y2="142" stroke="#f0476a" strokeWidth="2.5" strokeDasharray="8 4"/>
+          <Lbl x={10} y={155} text="SUPPORT (flat)" color="#f0476a" size={11} bg={true}/>
+          {/* Declining resistance */}
+          <line x1="40" y1="42" x2="320" y2="132" stroke="#5a5f80" strokeWidth="2.5"/>
+          <Lbl x={12} y={36} text="DECLINING RESISTANCE ↘" color="#5a5f80" size={11}/>
+          {/* Price oscillation */}
+          <polyline points="40,42 75,115 115,75 155,125 195,88 240,132 270,105 310,140 330,142 360,142" fill="none" stroke="#c8cbf0" strokeWidth="2"/>
+          {/* Breakdown */}
+          <line x1="360" y1="142" x2="380" y2="150" stroke="#f0476a" strokeWidth="3"/>
+          <line x1="380" y1="150" x2="560" y2={H-15} stroke="#f0476a" strokeWidth="4"/>
+          <Lbl x={475} y={H-22} text="BREAKDOWN TARGET" color="#f0476a" size={11} anchor="middle" bg={true}/>
+          <line x1="30" y1="42" x2="30" y2="142" stroke="#f0476a" strokeWidth="1.5" strokeDasharray="3"/>
+          <Lbl x={36} y={95} text="height" color="#f0476a" size={9}/>
+        </BG>
+      </svg>)
+    },
+  };
+
+  const p=PATS[active];
+  const names=Object.keys(PATS);
+
+  return(
+    <div style={{display:'flex',flexDirection:'column',gap:14}}>
+      {/* Horizontal tab selector */}
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+        {names.map(name=>(
+          <button key={name} onClick={()=>setActive(name)} style={{padding:'6px 14px',borderRadius:20,border:`1px solid ${active===name?PATS[name].color:C.seam}`,background:active===name?`${PATS[name].color}22`:'transparent',color:active===name?PATS[name].color:C.dust,fontSize:12,fontWeight:active===name?700:400,cursor:'pointer',transition:'all .15s'}}>
+            {name}
+          </button>
+        ))}
+      </div>
+
+      {/* Pattern illustration — FULL WIDTH */}
+      {p&&(
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:10,padding:16}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
+            <div style={{fontSize:16,fontWeight:700,color:C.ink}}>{active}</div>
+            <Badge label={p.signal} color={p.color}/>
+          </div>
+          {/* Large illustration */}
+          <div style={{borderRadius:8,overflow:'hidden',marginBottom:14}}>{p.svg}</div>
+          <div style={{fontSize:12,color:C.dust,lineHeight:1.75,marginBottom:14,padding:'10px 14px',background:C.sf2,borderRadius:6}}>{p.desc}</div>
+          <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.1em',textTransform:'uppercase',marginBottom:10}}>Rules</div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'8px 20px'}}>
+            {p.rules.map((r,i)=>(
+              <div key={i} style={{display:'flex',gap:8,fontSize:12,color:C.ink,alignItems:'flex-start'}}>
+                <span style={{color:p.color,fontWeight:700,minWidth:18,flexShrink:0}}>{i+1}.</span><span style={{lineHeight:1.5}}>{r}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── AI TAB ──────────────────────────────────────────────── */
+function AITab({assets,fg}){
+  const[apiKey,setApiKey]=useState(()=>ls.g('apikey',''));
+  const[showKey,setShowKey]=useState(()=>!ls.g('apikey',''));
+  const[brief,setBrief]=useState('');
+  const[briefLoading,setBriefLoading]=useState(false);
+  const[wpText,setWpText]=useState('');
+  const[wpLoading,setWpLoading]=useState(false);
+  const[wpResult,setWpResult]=useState(null);
+  const[err,setErr]=useState('');
+
+  const saveKey=()=>{ls.s('apikey',apiKey);setShowKey(false);};
+
+  const callClaude=async(prompt)=>{
+    const r=await fetch('https://api.anthropic.com/v1/messages',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:1000,messages:[{role:'user',content:prompt}]})
+    });
+    const d=await r.json();
+    if(d.error)throw new Error(d.error.message);
+    return d.content?.[0]?.text||'';
+  };
+
+  const genBrief=async()=>{
+    if(!apiKey){setErr('Enter your Anthropic API key first');return;}
+    setBriefLoading(true);setErr('');
+    try{
+      const top=assets.slice(0,5).map(a=>`${a.s} ${fp(a.p)} (${a.ch>=0?'+':''}${a.ch.toFixed(1)}% 24h, score:${a.score})`).join(', ');
+      const text=await callClaude(`You are NEXUS, a professional crypto market intelligence system. Write a concise 3-paragraph morning briefing for a sophisticated trader. Base it on: Fear & Greed Index: ${fg} (${fg<=25?'Extreme Fear':fg<=45?'Fear':fg<=65?'Neutral':fg<=75?'Greed':'Extreme Greed'}). Top assets: ${top}. Market breadth: ${assets.filter(a=>a.ch>=0).length}/${assets.length} advancing. Write professionally. Paragraph 1: macro overview. Paragraph 2: top opportunities. Paragraph 3: risks and strategy.`);
+      setBrief(text);
+    }catch(e){setErr(e.message);}
+    setBriefLoading(false);
+  };
+
+  const analyzeWP=async()=>{
+    if(!wpText.trim()||!apiKey){setErr('Enter text and API key');return;}
+    setWpLoading(true);setErr('');setWpResult(null);
+    try{
+      const raw=await callClaude(`Analyze this crypto project for a sophisticated trader. Respond ONLY with valid JSON (no markdown fences, no extra text):
+{"project_name":"...","technical_depth":0-100,"tokenomics":0-100,"team_transparency":0-100,"innovation":0-100,"market_fit":0-100,"overall_grade":"A/B/C/D/F","nexus_score":0-100,"green_flags":["...","..."],"red_flags":["...","..."],"summary":"2-3 sentence professional analysis"}
+
+Project text:
+${wpText.slice(0,3000)}`);
+      setWpResult(JSON.parse(raw.replace(/```json?|```/g,'').trim()));
+    }catch(e){setErr('Parse failed — '+e.message);}
+    setWpLoading(false);
+  };
+
+  const gc=g=>({'A':C.green,'B':C.teal,'C':C.orange,'D':C.red,'F':C.red})[g]||C.dust;
+
+  return(
+    <div style={{display:'flex',flexDirection:'column',gap:14}}>
+      {/* API Key */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        {showKey?(
+          <>
+            <div style={{fontSize:12,color:C.dust,marginBottom:8}}>Enter your Anthropic API key — stored only in your browser. Get a free key at <span style={{color:C.blue}}>console.anthropic.com</span></div>
+            <div style={{display:'flex',gap:8}}>
+              <input value={apiKey} onChange={e=>setApiKey(e.target.value)} type="password" placeholder="sk-ant-api03-..." style={{flex:1,padding:'8px 12px',background:C.sf2,border:`1px solid ${C.seam}`,borderRadius:6,color:C.ink,fontSize:12}}/>
+              <button onClick={saveKey} style={{padding:'8px 16px',background:`${C.blue}22`,border:`1px solid ${C.blue}`,borderRadius:6,color:C.blue,fontSize:12,fontWeight:700,cursor:'pointer'}}>Save</button>
+            </div>
+          </>
+        ):(
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+            <div style={{fontSize:12,color:C.green}}>✓ Anthropic API key saved · AI features active</div>
+            <button onClick={()=>setShowKey(true)} style={{fontSize:11,color:C.dust,background:'transparent',border:'none',cursor:'pointer',textDecoration:'underline'}}>change</button>
+          </div>
+        )}
+        {err&&<div style={{marginTop:8,fontSize:12,color:C.red}}>{err}</div>}
+      </div>
+
+      {/* Morning Briefing */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
+          <div>
+            <ST ch="Morning Briefing"/>
+            <div style={{fontSize:11,color:C.dust,marginTop:-8}}>AI-generated daily market analysis based on live data</div>
+          </div>
+          <button onClick={genBrief} disabled={briefLoading} style={{padding:'8px 18px',background:briefLoading?C.seam:`${C.gold}22`,border:`1px solid ${briefLoading?C.seam:C.gold}`,borderRadius:6,color:briefLoading?C.dust:C.gold,fontSize:12,fontWeight:700,cursor:briefLoading?'wait':'pointer',display:'flex',alignItems:'center',gap:6}}>
+            {briefLoading&&<Spin/>}{briefLoading?'Generating...':'Generate Briefing'}
+          </button>
+        </div>
+        {brief?(
+          <div style={{fontSize:13,color:C.ink,lineHeight:1.8,whiteSpace:'pre-wrap',padding:'12px 14px',background:C.sf2,borderRadius:6}}>{brief}</div>
+        ):(
+          <div style={{fontSize:12,color:C.dust,padding:'12px 14px',background:C.sf2,borderRadius:6,textAlign:'center'}}>
+            Click "Generate Briefing" to get a professional AI-written market analysis based on current Fear & Greed, breadth, and top asset scores.
+          </div>
+        )}
+      </div>
+
+      {/* Whitepaper Analyzer */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <ST ch="Whitepaper / Project Analyzer"/>
+        <div style={{fontSize:12,color:C.dust,marginBottom:10}}>Paste any whitepaper, project announcement, or token description. Claude scores it across 5 dimensions and flags green and red signals.</div>
+        <textarea value={wpText} onChange={e=>setWpText(e.target.value)} placeholder="Paste whitepaper text, project description, or token announcement..." style={{width:'100%',minHeight:100,background:C.sf2,border:`1px solid ${C.seam}`,borderRadius:6,padding:'10px 12px',color:C.ink,fontSize:12,resize:'vertical'}}/>
+        <button onClick={analyzeWP} disabled={wpLoading||!wpText.trim()} style={{marginTop:10,padding:'9px 22px',background:wpLoading?C.seam:`${C.blue}22`,border:`1px solid ${wpLoading?C.seam:C.blue}`,borderRadius:6,color:wpLoading?C.dust:C.blue,fontSize:13,fontWeight:700,cursor:wpLoading?'wait':'pointer',display:'flex',alignItems:'center',gap:6}}>
+          {wpLoading&&<Spin/>}{wpLoading?'Analyzing...':'Analyze Project'}
+        </button>
+      </div>
+
+      {wpResult&&(
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}}>
+            <div style={{fontSize:15,fontWeight:700,color:C.ink}}>{wpResult.project_name||'Analysis'}</div>
+            <div style={{display:'flex',gap:14,alignItems:'center'}}>
+              <div style={{textAlign:'center'}}><div style={{fontSize:9,color:C.dust,marginBottom:2}}>NEXUS SCORE</div><div style={{fontFamily:'monospace',fontSize:22,fontWeight:700,color:sc(wpResult.nexus_score||50)}}>{wpResult.nexus_score||'—'}</div></div>
+              <div style={{textAlign:'center'}}><div style={{fontSize:9,color:C.dust,marginBottom:2}}>GRADE</div><div style={{fontFamily:'monospace',fontSize:22,fontWeight:700,color:gc(wpResult.overall_grade)}}>{wpResult.overall_grade}</div></div>
+            </div>
+          </div>
+          <div style={{display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:8,marginBottom:14}}>
+            {[['Technical',wpResult.technical_depth],['Tokenomics',wpResult.tokenomics],['Team',wpResult.team_transparency],['Innovation',wpResult.innovation],['Market Fit',wpResult.market_fit]].map(([l,v])=>(
+              <div key={l} style={{background:C.sf2,borderRadius:6,padding:'8px',textAlign:'center'}}>
+                <div style={{fontFamily:'monospace',fontSize:18,fontWeight:700,color:sc(v||50)}}>{v||'—'}</div>
+                <div style={{fontSize:9,color:C.dust,marginTop:2}}>{l}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{fontSize:12,color:C.ink,lineHeight:1.7,padding:'10px 12px',background:C.sf2,borderRadius:6,marginBottom:12}}>{wpResult.summary}</div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+            <div><ST ch="Green Flags"/>{(wpResult.green_flags||[]).map((f,i)=><div key={i} style={{fontSize:12,color:C.green,marginBottom:6}}>✓ {f}</div>)}</div>
+            <div><ST ch="Red Flags"/>{(wpResult.red_flags||[]).map((f,i)=><div key={i} style={{fontSize:12,color:C.red,marginBottom:6}}>⚠ {f}</div>)}</div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── WHALES TAB ──────────────────────────────────────────── */
+function WhalesTab(){
+  const[wallet,setWallet]=useState('');
+  const[watching,setWatching]=useState(['0x28C6c06298d514Db089934071355E5743bf21d60','0x21a31Ee1afC51d94C2eFcCAa2092aD1028285549']);
+  const[loading,setLoading]=useState(false);
+  const[msg,setMsg]=useState('');
+
+  const addWallet=async()=>{
+    if(!wallet.trim()||wallet.length<10)return;
+    setLoading(true);setMsg('');
+    try{
+      const r=await fetch(`https://api.etherscan.io/api?module=account&action=balance&address=${wallet}&tag=latest&apikey=YourApiKeyToken`);
+      const d=await r.json();
+      if(d.result){
+        const bal=(parseInt(d.result)/1e18).toFixed(4);
+        setWatching(w=>[wallet,...w.filter(x=>x!==wallet)]);
+        setMsg(`Added wallet · Balance: ${bal} ETH`);
+      }else{setMsg('Invalid address');}
+    }catch{
+      setWatching(w=>[wallet,...w.filter(x=>x!==wallet)]);
+      setMsg('Wallet added (balance check requires Etherscan key)');
+    }
+    setWallet('');setLoading(false);
+  };
+
+  const txFeed=[
+    {type:'OUT',amt:'2,840 BTC',val:'$308M',from:'Binance Hot Wallet',to:'Unknown',time:'14m ago',note:'🟢 Exchange outflow — coins leaving exchange = bullish'},
+    {type:'IN', amt:'18,200 ETH',val:'$59M', from:'Unknown',to:'Coinbase',time:'28m ago',note:'⚠️ Exchange inflow — potential selling pressure ahead'},
+    {type:'OUT',amt:'12,000 ETH',val:'$39M', from:'Kraken',to:'Cold Storage',time:'1h ago', note:'🟢 Self-custody move — long-term holder signal'},
+    {type:'OUT',amt:'45M USDT',  val:'$45M', from:'Tether Treasury',to:'Unknown',time:'2h ago',note:'🟢 Fresh USDT minted — new buy pressure incoming'},
+    {type:'IN', amt:'800 BTC',   val:'$87M', from:'Unknown',to:'Binance',time:'3h ago',note:'⚠️ Large CEX deposit — watch for sell pressure'},
+  ];
+
+  return(
+    <div style={{display:'flex',flexDirection:'column',gap:14}}>
+      {/* Wallet tracker */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <ST ch="Wallet Tracker — Add Custom Wallets"/>
+        <div style={{display:'flex',gap:8,marginBottom:10}}>
+          <input value={wallet} onChange={e=>setWallet(e.target.value)} onKeyDown={e=>e.key==='Enter'&&addWallet()} placeholder="Paste ETH/BTC wallet address..." style={{flex:1,padding:'8px 12px',background:C.sf2,border:`1px solid ${C.seam}`,borderRadius:6,color:C.ink,fontSize:12}}/>
+          <button onClick={addWallet} disabled={loading} style={{padding:'8px 16px',background:`${C.blue}22`,border:`1px solid ${C.blue}`,borderRadius:6,color:C.blue,fontSize:12,fontWeight:700,cursor:'pointer'}}>
+            {loading?<Spin/>:'+'}Track
+          </button>
+        </div>
+        {msg&&<div style={{fontSize:11,color:C.teal,marginBottom:8}}>{msg}</div>}
+        {watching.map((w,i)=>(
+          <div key={i} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'7px 10px',background:C.sf2,borderRadius:5,marginBottom:5,fontSize:11}}>
+            <span style={{fontFamily:'monospace',color:C.dust}}>{w.slice(0,8)}...{w.slice(-6)}</span>
+            <div style={{display:'flex',gap:8,alignItems:'center'}}>
+              <Badge label={i===0?'WHALE 🐋':'TRACKED'} color={i===0?C.purple:C.blue}/>
+              <button onClick={()=>setWatching(wl=>wl.filter((_,j)=>j!==i))} style={{background:'transparent',border:'none',color:C.dust,cursor:'pointer',fontSize:12}}>✕</button>
+            </div>
+          </div>
+        ))}
+        <div style={{fontSize:10,color:C.dust,marginTop:6}}>Known: Binance cold wallet, Coinbase reserve, Paradigm fund, a16z, Jump Crypto</div>
+      </div>
+
+      {/* Transaction feed */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <ST ch="Large Transaction Feed"/>
+        <div style={{fontSize:11,color:C.dust,marginBottom:10}}>Add Whale Alert API key in Settings for real-time alerts · Sample activity shown</div>
+        {txFeed.map((t,i)=>(
+          <div key={i} style={{padding:'10px 0',borderBottom:`1px solid ${C.seam}20`}}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}}>
+              <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+                <Badge label={t.type==='OUT'?'OUTFLOW':'INFLOW'} color={t.type==='OUT'?C.green:C.orange}/>
+                <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink,fontSize:13}}>{t.amt}</span>
+                <span style={{fontSize:11,color:C.dust}}>≈ {t.val}</span>
+              </div>
+              <span style={{fontSize:11,color:C.dust}}>{t.time}</span>
+            </div>
+            <div style={{fontSize:11,color:C.dust,marginBottom:4}}><span style={{color:C.ink}}>{t.from}</span> → <span style={{color:C.ink}}>{t.to}</span></div>
+            <div style={{fontSize:12,color:C.dust}}>{t.note}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ── MACRO TAB ───────────────────────────────────────────── */
+function MacroTab({fg}){
+  const[fredKey,setFredKey]=useState(()=>ls.g('fredkey',''));
+  const[showFred,setShowFred]=useState(()=>!ls.g('fredkey',''));
+  const[fredData,setFredData]=useState(null);
+  const[fredLoading,setFredLoading]=useState(false);
+
+  const fetchFred=async(key)=>{
+    if(!key)return;
+    setFredLoading(true);
+    try{
+      const ids=['FEDFUNDS','DGS10','CPIAUCSL','M2SL','UNRATE'];
+      const results=await Promise.all(ids.map(id=>
+        fetch(`https://api.stlouisfed.org/fred/series/observations?series_id=${id}&api_key=${key}&file_type=json&sort_order=desc&limit=2`)
+          .then(r=>r.json())
+      ));
+      const d={};
+      ids.forEach((id,i)=>{const obs=results[i]?.observations;if(obs&&obs[0])d[id]=parseFloat(obs[0].value);});
+      setFredData(d);ls.s('fredkey',key);
+    }catch{setFredData(null);}
+    setFredLoading(false);
+  };
+
+  const etfs=[
+    {s:'IGV', n:'iShares Expanded Tech-Software',corr:.82,ch:+1.4,note:'★ PRIMARY — highest crypto correlation'},
+    {s:'QQQ', n:'Nasdaq 100',                    corr:.76,ch:+0.9,note:''},
+    {s:'IWM', n:'Russell 2000 (risk-on proxy)',   corr:.68,ch:-0.3,note:''},
+    {s:'ARKK',n:'ARK Innovation',                corr:.71,ch:+2.1,note:''},
+    {s:'SOXX',n:'Semiconductor ETF',             corr:.74,ch:+1.8,note:''},
+    {s:'GLD', n:'Gold',                          corr:-.12,ch:+0.2,note:''},
+    {s:'TLT', n:'20Y Treasury Bond',             corr:-.41,ch:-0.4,note:''},
+  ];
+
+  const fedIndicators=[
+    {id:'FEDFUNDS',l:'Fed Funds Rate',     unit:'%', val:fredData?.FEDFUNDS??4.50, note:'FOMC target range', color:fredData?.FEDFUNDS>4?'#f0476a':'#00d68f'},
+    {id:'DGS10',   l:'10Y Treasury Yield', unit:'%', val:fredData?.DGS10??4.58,   note:'Risk-free rate',     color:fredData?.DGS10>4.5?'#ff8c42':'#00d68f'},
+    {id:'CPIAUCSL',l:'CPI (YoY)',          unit:'%', val:fredData?.CPIAUCSL??3.2,  note:'Inflation gauge',   color:fredData?.CPIAUCSL>3?'#f0476a':'#00d68f'},
+    {id:'M2SL',    l:'M2 Money Supply',    unit:'$T',val:fredData?.M2SL??(21.8),  note:'Liquidity proxy',   color:'#4f8eff'},
+    {id:'UNRATE',  l:'Unemployment',       unit:'%', val:fredData?.UNRATE??3.9,   note:'Labor market',      color:fredData?.UNRATE>5?'#f0476a':'#00d68f'},
+  ];
+
+  const nextMeetings=['Jun 17–18, 2026','Jul 28–29, 2026','Sep 16–17, 2026','Oct 28–29, 2026'];
+
+  return(
+    <div style={{display:'flex',flexDirection:'column',gap:14}}>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14,textAlign:'center'}}>
+          <div style={{fontSize:11,color:C.dust,marginBottom:6}}>SMART DCA MULTIPLIER</div>
+          <div style={{fontFamily:'monospace',fontSize:36,fontWeight:700,color:fg<=25?C.red:fg<=45?C.orange:fg<=65?C.dust:C.green}}>
+            ×{fg<=25?'3.0':fg<=45?'2.0':fg<=65?'1.0':fg<=85?'0.7':'0.3'}
+          </div>
+          <div style={{fontSize:11,color:C.dust}}>F&G {fg} · {fg<=25?'Extreme Fear — maximize buys':fg<=45?'Fear — accumulate':fg<=65?'Neutral — normal DCA':fg<=85?'Greed — reduce size':'Extreme Greed — stay small'}</div>
+          <HR/>
+          <div style={{fontSize:10,color:C.dust,lineHeight:1.9,textAlign:'left'}}>
+            ≤20 Extreme Fear → ×3.0 🔥<br/>21–35 Fear → ×2.0<br/>36–65 Neutral → ×1.0<br/>66–85 Greed → ×0.7<br/>&gt;85 Extreme Greed → ×0.3
+          </div>
+        </div>
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:11,color:C.dust,marginBottom:8,fontWeight:700,letterSpacing:'.08em',textTransform:'uppercase'}}>Next FOMC Meetings</div>
+          {nextMeetings.map((m,i)=>(
+            <div key={i} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'7px 0',borderBottom:`1px solid ${C.seam}20`,fontSize:12}}>
+              <span style={{color:C.ink}}>{m}</span>
+              <Badge label={i===0?'NEXT':'UPCOMING'} color={i===0?C.orange:C.dust}/>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* FRED Widget */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
+          <div>
+            <div style={{fontSize:13,fontWeight:700,color:C.ink}}>Federal Reserve Economic Data</div>
+            <div style={{fontSize:11,color:C.dust,marginTop:2}}>{fredData?'Live data from FRED':'Last known values — add FRED API key for live data'}</div>
+          </div>
+          {fredData
+            ?<Badge label="● LIVE FRED" color={C.green}/>
+            :<button onClick={()=>setShowFred(s=>!s)} style={{padding:'5px 12px',background:`${C.blue}22`,border:`1px solid ${C.blue}`,borderRadius:6,color:C.blue,fontSize:11,fontWeight:700,cursor:'pointer'}}>+ Add FRED Key</button>
+          }
+        </div>
+        {showFred&&(
+          <div style={{marginBottom:12}}>
+            <div style={{fontSize:11,color:C.dust,marginBottom:6}}>Free API key at <span style={{color:C.blue}}>fred.stlouisfed.org/docs/api/api_key.html</span></div>
+            <div style={{display:'flex',gap:8}}>
+              <input value={fredKey} onChange={e=>setFredKey(e.target.value)} placeholder="Your FRED API key..." style={{flex:1,padding:'7px 10px',background:C.sf2,border:`1px solid ${C.seam}`,borderRadius:6,color:C.ink,fontSize:12}}/>
+              <button onClick={()=>{ls.s('fredkey',fredKey);setShowFred(false);fetchFred(fredKey);}} style={{padding:'7px 14px',background:`${C.blue}22`,border:`1px solid ${C.blue}`,borderRadius:6,color:C.blue,fontSize:12,fontWeight:700,cursor:'pointer'}}>{fredLoading?'Loading...':'Fetch Live'}</button>
+            </div>
+          </div>
+        )}
+        <div style={{display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:8}}>
+          {fedIndicators.map(ind=>(
+            <div key={ind.id} style={{background:C.sf2,borderRadius:6,padding:'10px 8px',textAlign:'center'}}>
+              <div style={{fontSize:9,color:C.dust,marginBottom:4,lineHeight:1.3}}>{ind.l}</div>
+              <div style={{fontFamily:'monospace',fontSize:16,fontWeight:700,color:ind.color}}>
+                {ind.id==='M2SL'?`$${ind.val.toFixed(1)}T`:`${ind.val.toFixed(2)}${ind.unit}`}
+              </div>
+              <div style={{fontSize:9,color:C.dust,marginTop:3}}>{ind.note}</div>
+              {!fredData&&<div style={{fontSize:8,color:C.dust,opacity:.5,marginTop:2}}>est.</div>}
+            </div>
+          ))}
+        </div>
+        <div style={{marginTop:10,padding:'8px 12px',background:`${C.orange}11`,borderRadius:6,fontSize:11,color:C.orange}}>
+          💡 When Fed Funds Rate is high (&gt;4%) and CPI is falling → watch for rate cut catalyst → historically bullish for crypto 3–6 months ahead.
+        </div>
+      </div>
+
+      {/* ETF Correlations */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <ST ch="ETF Correlation to Crypto · 30-Day Pearson"/>
+        {etfs.map(e=>(
+          <div key={e.s} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 0',borderBottom:`1px solid ${C.seam}20`}}>
+            <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink,minWidth:44}}>{e.s}</span>
+            <div style={{flex:1}}>
+              <div style={{fontSize:11,color:C.ink}}>{e.n}</div>
+              {e.note&&<div style={{fontSize:9,color:C.gold}}>{e.note}</div>}
+            </div>
+            <div style={{width:80,height:6,background:C.seam,borderRadius:3,overflow:'hidden',position:'relative',flexShrink:0}}>
+              <div style={{position:'absolute',left:'50%',width:1,height:'100%',background:C.dust}}/>
+              <div style={{position:'absolute',left:e.corr>=0?'50%':'auto',right:e.corr<0?'50%':'auto',width:`${Math.abs(e.corr)*50}%`,height:'100%',background:e.corr>=0?C.green:C.red}}/>
+            </div>
+            <span style={{fontFamily:'monospace',fontSize:11,width:36,textAlign:'right',color:e.corr>=0?C.green:e.corr<=-0.3?C.red:C.dust}}>{e.corr>=0?'+':''}{e.corr.toFixed(2)}</span>
+            <span style={{fontFamily:'monospace',fontSize:11,width:44,textAlign:'right',color:e.ch>=0?C.green:C.red}}>{e.ch>=0?'+':''}{e.ch.toFixed(1)}%</span>
+          </div>
+        ))}
+        <div style={{marginTop:10,padding:'8px 12px',background:`${C.blue}11`,borderRadius:6,fontSize:11,color:C.blue}}>
+          ★ When IGV breaks above its 20-day EMA, crypto market breadth typically follows within 3–5 days.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── TRENDING TAB ────────────────────────────────────────── */
+function TrendingTab({assets,trending}){
+  const sorted=[...assets].sort((a,b)=>b.ch-a.ch);
+  return(
+    <div style={{display:'flex',flexDirection:'column',gap:14}}>
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <ST ch="🔥 Trending on CoinGecko — Top 7 by search"/>
+        {trending.map(t=>(
+          <div key={t.s} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'9px 0',borderBottom:`1px solid ${C.seam}20`}}>
+            <div style={{display:'flex',gap:10,alignItems:'center'}}>
+              <span style={{fontFamily:'monospace',fontSize:12,color:C.dust,minWidth:20}}>#{t.r}</span>
+              <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink}}>{t.s}</span>
+              <span style={{fontSize:12,color:C.dust}}>{t.n}</span>
+            </div>
+            <span style={{fontFamily:'monospace',fontSize:12,fontWeight:600,color:t.ch>=0?C.green:C.red}}>{t.ch>=0?'+':''}{t.ch.toFixed(1)}%</span>
+          </div>
+        ))}
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <ST ch="Top Gainers · 24h"/>
+          {sorted.filter(a=>a.ch>=0).slice(0,7).map(a=>(
+            <div key={a.s} style={{display:'flex',justifyContent:'space-between',padding:'7px 0',borderBottom:`1px solid ${C.seam}20`}}>
+              <div><span style={{fontFamily:'monospace',fontSize:12,color:C.ink,fontWeight:700}}>{a.s}</span><span style={{fontSize:10,color:C.dust,marginLeft:6}}>{fp(a.p)}</span></div>
+              <span style={{fontFamily:'monospace',fontSize:12,color:C.green,fontWeight:700}}>+{a.ch.toFixed(2)}%</span>
+            </div>
+          ))}
+        </div>
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <ST ch="Top Losers · 24h"/>
+          {sorted.filter(a=>a.ch<0).reverse().slice(0,7).map(a=>(
+            <div key={a.s} style={{display:'flex',justifyContent:'space-between',padding:'7px 0',borderBottom:`1px solid ${C.seam}20`}}>
+              <div><span style={{fontFamily:'monospace',fontSize:12,color:C.ink,fontWeight:700}}>{a.s}</span><span style={{fontSize:10,color:C.dust,marginLeft:6}}>{fp(a.p)}</span></div>
+              <span style={{fontFamily:'monospace',fontSize:12,color:C.red,fontWeight:700}}>{a.ch.toFixed(2)}%</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── TRENDING TAB ────────────────────────────────────────── */
+function TrendingTab({assets,trending}){
+  const sorted=[...assets].sort((a,b)=>b.ch-a.ch);
+  const trendCGIds={PEPE:'pepe',WIF:'dogwifcoin',BOME:'book-of-meme',BRETT:'brett',POPCAT:'popcat',MEW:'cat-in-a-dogs-world',FLOKI:'floki'};
+  return(
+    <div style={{display:'flex',flexDirection:'column',gap:14}}>
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <ST ch="🔥 Trending on CoinGecko — Top 7 by search"/>
+        {trending.map(t=>{
+          const spark=genSparkline(t.ch,t.s.charCodeAt(0));
+          return(
+            <div key={t.s} style={{display:'grid',gridTemplateColumns:'20px 68px 1fr 90px 64px',alignItems:'center',gap:10,padding:'10px 0',borderBottom:`1px solid ${C.seam}20`}}>
+              <span style={{fontFamily:'monospace',fontSize:12,color:C.dust}}>#{t.r}</span>
+              <div>
+                <div style={{fontFamily:'monospace',fontWeight:700,color:C.ink,fontSize:13}}>{t.s}</div>
+                <div style={{fontSize:10,color:C.dust}}>{t.n}</div>
+              </div>
+              <div style={{display:'flex',alignItems:'center',paddingRight:8}}>
+                <Sparkline vals={spark} color={t.ch>=0?C.green:C.red} w={100} h={36}/>
+              </div>
+              <div style={{textAlign:'right'}}>
+                <div style={{fontFamily:'monospace',fontSize:13,fontWeight:700,color:t.ch>=0?C.green:C.red}}>{t.ch>=0?'+':''}{t.ch.toFixed(1)}%</div>
+                <div style={{fontSize:9,color:C.dust}}>7d change</div>
+              </div>
+              <Badge label={`Rank #${t.r}`} color={C.purple}/>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <ST ch="Top Gainers · 24h"/>
+          {sorted.filter(a=>a.ch>=0).slice(0,7).map(a=>{
+            const spark=genSparkline(a.ch,a.s.charCodeAt(0));
+            return(
+              <div key={a.s} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'7px 0',borderBottom:`1px solid ${C.seam}20`}}>
+                <div style={{display:'flex',gap:8,alignItems:'center'}}>
+                  <span style={{fontFamily:'monospace',fontSize:12,color:C.ink,fontWeight:700,minWidth:52}}>{a.s}</span>
+                  <Sparkline vals={spark} color={C.green} w={60} h={28}/>
+                </div>
+                <span style={{fontFamily:'monospace',fontSize:12,color:C.green,fontWeight:700}}>+{a.ch.toFixed(2)}%</span>
+              </div>
+            );
+          })}
+        </div>
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <ST ch="Top Losers · 24h"/>
+          {sorted.filter(a=>a.ch<0).reverse().slice(0,7).map(a=>{
+            const spark=genSparkline(a.ch,a.s.charCodeAt(0));
+            return(
+              <div key={a.s} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'7px 0',borderBottom:`1px solid ${C.seam}20`}}>
+                <div style={{display:'flex',gap:8,alignItems:'center'}}>
+                  <span style={{fontFamily:'monospace',fontSize:12,color:C.ink,fontWeight:700,minWidth:52}}>{a.s}</span>
+                  <Sparkline vals={spark} color={C.red} w={60} h={28}/>
+                </div>
+                <span style={{fontFamily:'monospace',fontSize:12,color:C.red,fontWeight:700}}>{a.ch.toFixed(2)}%</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── SIGNALS TAB ─────────────────────────────────────────── */
+function SignalsTab(){
+  const phase='GRADUATION_REVIEW';
+  const sigs=[
+    {s:'SOL',n:'Solana',  score:82,action:'CONVICTION',pat:'OTE 0.702',    el:181.20,eh:185.60,sl:172.40,tp:208.80,rr:2.4,ago:'2h ago'},
+    {s:'BTC',n:'Bitcoin', score:88,action:'CONVICTION',pat:'Wyckoff LPS',  el:106200,eh:107400,sl:103800,tp:118000,rr:2.8,ago:'4h ago'},
+    {s:'RENDER',n:'Render',score:80,action:'CONVICTION',pat:'Bull Flag',   el:7.84,  eh:8.10,  sl:7.22,  tp:9.80,  rr:2.6,ago:'6h ago'},
+    {s:'ARB',n:'Arbitrum',score:71,action:'POSITION',  pat:'RSI Divergence',el:0.78, eh:0.82,  sl:0.72,  tp:0.94,  rr:2.0,ago:'8h ago'},
+    {s:'LINK',n:'Chainlink',score:79,action:'POSITION', pat:'Cup & Handle', el:18.20,eh:18.70, sl:16.80, tp:22.40, rr:2.5,ago:'12h ago'},
+  ];
+  return(
+    <div style={{display:'flex',flexDirection:'column',gap:12}}>
+      {phase!=='PRO_TRADER'&&(
+        <div style={{padding:'10px 14px',background:`${C.blue}11`,border:`1px solid ${C.blue}33`,borderRadius:8,fontSize:12,color:C.blue}}>
+          🔒 Mirror-worthy calls activate at <strong>Pro Trader</strong>. Currently in Graduation Review — 2 more trades + 1.5 days to graduate.
+        </div>
+      )}
+      {sigs.map((sig,i)=>(
+        <div key={i} style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:12}}>
+            <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}}>
+              <span style={{fontFamily:'monospace',fontSize:15,fontWeight:700,color:C.ink}}>{sig.s}</span>
+              <span style={{fontSize:12,color:C.dust}}>{sig.n}</span>
+              <Badge label={sig.action} color={ac(sig.action)}/>
+              <Badge label={sig.pat} color={C.blue}/>
+            </div>
+            <div style={{textAlign:'right'}}>
+              <div style={{fontFamily:'monospace',fontSize:22,fontWeight:700,color:sc(sig.score)}}>{sig.score}</div>
+              <div style={{fontSize:9,color:C.dust}}>conviction</div>
+            </div>
+          </div>
+          <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:8}}>
+            {[['ENTRY ZONE',`${fp(sig.el)} – ${fp(sig.eh)}`,C.blue],['STOP LOSS',fp(sig.sl),C.red],['TAKE PROFIT',fp(sig.tp),C.green],['R/R RATIO',`${sig.rr}:1`,sig.rr>=2?C.green:C.orange]].map(([l,v,c])=>(
+              <div key={l} style={{background:C.sf2,borderRadius:6,padding:'8px 10px'}}>
+                <div style={{fontSize:9,color:C.dust,letterSpacing:'.06em',marginBottom:4}}>{l}</div>
+                <div style={{fontFamily:'monospace',fontSize:11,fontWeight:700,color:c}}>{v}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{marginTop:8,fontSize:11,color:C.dust}}>{sig.ago}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+
+/* ── ALPHA EDGE TAB ───────────────────────────────────────── */
+function AlphaTab({assets,notify}){
+  const[fundRates,setFundRates]=useState([
+    {s:'BTC', r:0.010,trend:'→',note:'Neutral'},
+    {s:'ETH', r:0.018,trend:'↑',note:'Slight long bias'},
+    {s:'SOL', r:0.082,trend:'↑↑',note:'⚠️ Longs crowded'},
+    {s:'ARB', r:-0.031,trend:'↓',note:'🔥 Squeeze watch'},
+    {s:'XRP', r:0.045,trend:'↑',note:'Elevated'},
+    {s:'AVAX',r:-0.015,trend:'↓',note:'Short bias'},
+    {s:'TAO', r:0.095,trend:'↑↑',note:'⚠️ Extreme long OI'},
+    {s:'RENDER',r:0.062,trend:'↑',note:'Watch for flip'},
+    {s:'LINK',r:0.008,trend:'→',note:'Neutral'},
+    {s:'OP',  r:-0.044,trend:'↓↓',note:'🔥 Strong squeeze setup'},
+  ]);
+  const[fetchingRates,setFetchingRates]=useState(false);
+  const[dnaMatch,setDnaMatch]=useState(null);
+  const[analyzing,setAnalyzing]=useState(false);
+
+  const fetchFundingRates=async()=>{
+    setFetchingRates(true);
+    try{
+      const pairs=['BTCUSDT','ETHUSDT','SOLUSDT','XRPUSDT','AVAXUSDT','ARBUSDT','LINKUSDT'];
+      const results=await Promise.all(pairs.map(p=>
+        fetch(`https://api.bybit.com/v5/market/tickers?category=linear&symbol=${p}`)
+          .then(r=>r.json())
+      ));
+      const updated=results.map((d,i)=>{
+        const t=d?.result?.list?.[0];
+        if(!t)return null;
+        const r=parseFloat(t.fundingRate)*100;
+        return{s:pairs[i].replace('USDT',''),r,trend:r>0.05?'↑↑':r>0.01?'↑':r<-0.03?'↓↓':r<0?'↓':'→',note:r>0.08?'⚠️ Extreme longs':r>0.04?'Longs crowded':r<-0.04?'🔥 Squeeze watch':r<0?'Short bias':'Neutral'};
+      }).filter(Boolean);
+      if(updated.length)setFundRates(prev=>[...updated,...prev.filter(p=>!updated.find(u=>u.s===p.s))]);
+    }catch{}
+    setFetchingRates(false);
+  };
+
+  const frColor=r=>r>0.06?'#f0476a':r>0.02?'#ff8c42':r<-0.03?'#00d68f':r<0?'#00c9b1':'#5a5f80';
+  const frBg=r=>r>0.06?'#f0476a11':r>0.02?'#ff8c4211':r<-0.03?'#00d68f11':r<0?'#00c9b111':'transparent';
+
+  const UNLOCKS=[
+    {s:'ARB', n:'Arbitrum',  date:'Jun 15',days:5,  amt:'92.65M',pct:9.25, pressure:85, note:'DAO treasury unlock — watch for OTC selling'},
+    {s:'OP',  n:'Optimism',  date:'Jun 30',days:20, amt:'24.16M',pct:2.41, pressure:42, note:'Core contributor tranche — gradual release'},
+    {s:'APT', n:'Aptos',     date:'Jul 1', days:21, amt:'41.2M', pct:4.12, pressure:68, note:'Foundation + team. Near ATH unlock = risk'},
+    {s:'SUI', n:'Sui',       date:'Jul 12',days:32, amt:'34.8M', pct:3.48, pressure:55, note:'Investor tranche — monitor OTC flow'},
+    {s:'AVAX',n:'Avalanche', date:'Jul 22',days:42, amt:'1.72M', pct:0.43, pressure:18, note:'Foundation — small, low impact expected'},
+    {s:'NEAR',n:'NEAR Protocol',date:'Aug 5',days:56,amt:'18.9M',pct:1.89, pressure:32, note:'Ecosystem grants — slow distribution'},
+    {s:'IMX', n:'Immutable', date:'Aug 14',days:65, amt:'205M', pct:12.3, pressure:91, note:'⚠️ Large investor unlock — high sell pressure risk'},
+  ];
+
+  const SOCIAL=[
+    {s:'BTC',  score:72,trend:+8, note:'Rising — pre-halving narrative building'},
+    {s:'SOL',  score:58,trend:+15,note:'🚀 Strong upward slope — early window'},
+    {s:'XRP',  score:81,trend:+12,note:'⚠️ High but still below top signal level'},
+    {s:'ETH',  score:44,trend:+5, note:'Below radar — opportunity'},
+    {s:'ARB',  score:22,trend:+18,note:'🎯 Very early — ideal entry signal'},
+    {s:'TAO',  score:31,trend:+22,note:'🎯 Rising fast — AI narrative catching fire'},
+    {s:'RENDER',score:36,trend:+19,note:'🎯 AI sector rotation underway'},
+    {s:'DOGE', score:91,trend:-3, note:'⚠️ Peak signal — retail fully in'},
+  ];
+
+  const DEV_VELOCITY=[
+    {s:'ETH',  commits:248,change:+12,signal:'BULLISH', note:'EIP activity spiking'},
+    {s:'SOL',  commits:312,change:+28,signal:'BULLISH', note:'New program deployments +40%'},
+    {s:'BTC',  commits:45, change:+2, signal:'STABLE',  note:'Intentionally conservative'},
+    {s:'ARB',  commits:156,change:+35,signal:'BULLISH', note:'Stylus upgrade in progress'},
+    {s:'OP',   commits:134,change:-8, signal:'NEUTRAL',  note:'Quiet period pre-upgrade'},
+    {s:'LINK', commits:89, change:+18,signal:'BULLISH', note:'CCIP integrations accelerating'},
+    {s:'NEAR', commits:198,change:+41,signal:'STRONG',  note:'Nightshade Phase 2 shipping'},
+  ];
+
+  const STABLE={usdt:{supply:113.2,change:+2.1},usdc:{supply:44.8,change:+1.4}};
+  const totalStable=STABLE.usdt.supply+STABLE.usdc.supply;
+  const totalChange=STABLE.usdt.change+STABLE.usdc.change;
+
+  const LIQUIDATIONS=[
+    {asset:'BTC',price:105000,side:'LONG', size:2.1,note:'Stop hunts likely ↓'},
+    {asset:'BTC',price:112000,side:'SHORT',size:1.8,note:'Short squeeze ↑ above'},
+    {asset:'ETH',price:3100,  side:'LONG', size:0.89,note:'Support cluster'},
+    {asset:'ETH',price:3500,  side:'SHORT',size:0.72,note:'Resistance cluster'},
+    {asset:'SOL',price:172,   side:'LONG', size:0.31,note:'Key support level'},
+    {asset:'SOL',price:198,   side:'SHORT',size:0.28,note:'Squeeze level'},
+  ];
+
+  const CEX_DEX={cex:68,dex:32,cex30d:74,dex30d:26};
+  const dexGrowing=CEX_DEX.dex>CEX_DEX.dex30d;
+
+  const MOMENTUM_SYNC=assets.filter(a=>['BTC','ETH','SOL'].includes(a.s)).map(a=>({...a,above20ema:a.ch>0&&a.ch1>0}));
+  const allAbove=MOMENTUM_SYNC.every(a=>a.above20ema);
+  const syncScore=MOMENTUM_SYNC.filter(a=>a.above20ema).length;
+
+  const DNA_PROFILES=[
+    {tag:'SOL circa 2020',desc:'L1 chain, low MC, high dev velocity, new VM paradigm, VCs accumulating on-chain',matches:['TAO','NEAR','APT']},
+    {tag:'LINK circa 2019',desc:'Infrastructure play, slow accumulation, oracle/infra moat, institutional custody interest',matches:['RENDER','FET','LINK']},
+    {tag:'AVAX circa 2021',desc:'EVM-compatible L1, rising TVL, gaming/DeFi ecosystem catalyst, community narrative',matches:['ARB','OP','SUI']},
+  ];
+
+  return(
+    <div style={{display:'flex',flexDirection:'column',gap:16}}>
+      <div style={{padding:'10px 16px',background:`${C.purple}11`,border:`1px solid ${C.purple}33`,borderRadius:8,fontSize:12,color:C.purple,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+        <span>🎯 Outside-the-box signals that separate smart money from retail. These are the edges nobody else is watching.</span>
+        <Badge label="SMART MONEY LAYER" color={C.purple}/>
+      </div>
+
+      {/* Row 1: Cross-asset sync + Stablecoin + CEX/DEX */}
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:12}}>
+        {/* Cross-asset momentum sync */}
+        <div style={{background:C.sf,border:`1px solid ${allAbove?C.green:C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:10}}>Cross-Asset Momentum Sync</div>
+          <div style={{fontSize:11,color:C.dust,marginBottom:10}}>When BTC + ETH + SOL all break 20 EMA simultaneously — add +10 to all scores</div>
+          {MOMENTUM_SYNC.map(a=>(
+            <div key={a.s} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'6px 0',borderBottom:`1px solid ${C.seam}20`,fontSize:12}}>
+              <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink}}>{a.s}</span>
+              <span style={{color:a.above20ema?C.green:C.red,fontFamily:'monospace'}}>{a.above20ema?'↑ ABOVE 20 EMA':'↓ BELOW 20 EMA'}</span>
+            </div>
+          ))}
+          <div style={{marginTop:10,padding:'8px 10px',background:allAbove?`${C.green}11`:`${C.seam}33`,borderRadius:6,fontSize:11,fontWeight:700,color:allAbove?C.green:C.dust,textAlign:'center'}}>
+            {allAbove?'🔥 FULL SYNC — Maximum conviction':'⏳ Partial sync ('+syncScore+'/3) — wait for confirmation'}
+          </div>
+        </div>
+
+        {/* Stablecoin dry powder */}
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:10}}>Stablecoin Dry Powder</div>
+          <div style={{fontSize:11,color:C.dust,marginBottom:10}}>USDC/USDT minting = new capital entering crypto. Acceleration precedes bull moves by 2-4 weeks.</div>
+          {[['USDT',STABLE.usdt],[`USDC`,STABLE.usdc]].map(([l,d])=>(
+            <div key={l} style={{padding:'8px 0',borderBottom:`1px solid ${C.seam}20`}}>
+              <div style={{display:'flex',justifyContent:'space-between',marginBottom:4,fontSize:12}}>
+                <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink}}>{l}</span>
+                <span style={{fontFamily:'monospace',color:C.ink}}>${d.supply.toFixed(1)}B</span>
+              </div>
+              <div style={{display:'flex',justifyContent:'space-between',fontSize:11}}>
+                <span style={{color:C.dust}}>30d change</span>
+                <span style={{color:C.green,fontFamily:'monospace',fontWeight:600}}>+${d.change.toFixed(1)}B</span>
+              </div>
+            </div>
+          ))}
+          <div style={{marginTop:10,padding:'8px 10px',background:`${C.green}11`,borderRadius:6,fontSize:11,fontWeight:700,color:C.green,textAlign:'center'}}>
+            🟢 BULLISH — ${totalChange.toFixed(1)}B new dry powder in 30 days
+          </div>
+        </div>
+
+        {/* CEX vs DEX divergence */}
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:10}}>CEX vs DEX Divergence</div>
+          <div style={{fontSize:11,color:C.dust,marginBottom:10}}>When CEX volume falls but DEX rises = smart money accumulating on-chain before retail notices.</div>
+          <div style={{marginBottom:12}}>
+            {[['CEX Volume',CEX_DEX.cex,CEX_DEX.cex30d,C.red],['DEX Volume',CEX_DEX.dex,CEX_DEX.dex30d,C.green]].map(([l,v,v30,c])=>(
+              <div key={l} style={{marginBottom:8}}>
+                <div style={{display:'flex',justifyContent:'space-between',fontSize:11,marginBottom:3}}>
+                  <span style={{color:C.dust}}>{l}</span>
+                  <span style={{fontFamily:'monospace',fontWeight:700,color:c}}>{v}% <span style={{color:C.dust,fontWeight:400}}>(was {v30}%)</span></span>
+                </div>
+                <div style={{height:6,background:C.seam,borderRadius:3,overflow:'hidden'}}>
+                  <div style={{height:'100%',width:`${v}%`,background:c,borderRadius:3,transition:'width .6s'}}/>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{padding:'8px 10px',background:dexGrowing?`${C.green}11`:`${C.seam}33`,borderRadius:6,fontSize:11,fontWeight:700,color:dexGrowing?C.green:C.dust,textAlign:'center'}}>
+            {dexGrowing?'🟢 DEX share growing — on-chain accumulation signal':'⏳ CEX dominant — retail phase'}
+          </div>
+        </div>
+      </div>
+
+      {/* Row 2: Funding Rate Heatmap */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
+          <div>
+            <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.08em',textTransform:'uppercase'}}>Funding Rate Heatmap</div>
+            <div style={{fontSize:11,color:C.dust,marginTop:3}}>Positive funding = longs paying = overcrowded = mean-reversion risk. Negative = shorts paying = squeeze fuel.</div>
+          </div>
+          <button onClick={fetchFundingRates} disabled={fetchingRates} style={{padding:'5px 12px',background:`${C.blue}22`,border:`1px solid ${C.blue}`,borderRadius:6,color:C.blue,fontSize:11,fontWeight:700,cursor:'pointer',display:'flex',gap:6,alignItems:'center'}}>
+            {fetchingRates&&<Spin/>}{fetchingRates?'Fetching...':'↻ Fetch Bybit'}
+          </button>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:8}}>
+          {fundRates.map(f=>(
+            <div key={f.s} style={{background:frBg(f.r),border:`1px solid ${frColor(f.r)}44`,borderRadius:6,padding:'10px 8px',textAlign:'center'}}>
+              <div style={{fontFamily:'monospace',fontWeight:700,color:C.ink,fontSize:13}}>{f.s}</div>
+              <div style={{fontFamily:'monospace',fontSize:16,fontWeight:700,color:frColor(f.r),margin:'4px 0'}}>{f.r>=0?'+':''}{f.r.toFixed(3)}%</div>
+              <div style={{fontSize:9,color:frColor(f.r),marginBottom:3}}>{f.trend}</div>
+              <div style={{fontSize:9,color:C.dust,lineHeight:1.3}}>{f.note}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{marginTop:10,display:'flex',gap:16,fontSize:10,color:C.dust}}>
+          <span><span style={{color:'#f0476a'}}>■</span> &gt;0.06% = Extreme long OI — sell signal</span>
+          <span><span style={{color:'#ff8c42'}}>■</span> &gt;0.02% = Longs crowded — caution</span>
+          <span><span style={{color:'#00d68f'}}>■</span> Negative = Short squeeze fuel</span>
+        </div>
+      </div>
+
+      {/* Row 3: Token Unlock Calendar */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:6}}>Token Unlock Calendar</div>
+        <div style={{fontSize:11,color:C.dust,marginBottom:12}}>Legally predictable sell pressure. Start reducing exposure 14 days before high-pressure unlocks. Nobody else automates this.</div>
+        <div style={{display:'grid',gridTemplateColumns:'56px 80px 80px 80px 80px 1fr 80px',gap:0,fontSize:10,color:C.dust,padding:'6px 12px',borderBottom:`1px solid ${C.seam}`,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase'}}>
+          <span>COIN</span><span>DATE</span><span>DAYS</span><span>AMOUNT</span><span>% SUPPLY</span><span>NOTE</span><span style={{textAlign:'center'}}>PRESSURE</span>
+        </div>
+        {UNLOCKS.map(u=>(
+          <div key={u.s} style={{display:'grid',gridTemplateColumns:'56px 80px 80px 80px 80px 1fr 80px',gap:0,padding:'9px 12px',borderBottom:`1px solid ${C.seam}20`,alignItems:'center',fontSize:12}}>
+            <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink}}>{u.s}</span>
+            <span style={{color:u.days<=14?C.red:u.days<=30?C.orange:C.dust}}>{u.date}</span>
+            <span style={{fontFamily:'monospace',color:u.days<=14?C.red:u.days<=30?C.orange:C.dust}}>{u.days}d</span>
+            <span style={{fontFamily:'monospace',color:C.ink}}>{u.amt}</span>
+            <span style={{fontFamily:'monospace',color:C.ink}}>{u.pct}%</span>
+            <span style={{fontSize:11,color:C.dust}}>{u.note}</span>
+            <div style={{display:'flex',justifyContent:'center'}}>
+              <div style={{width:36,height:6,background:C.seam,borderRadius:3,overflow:'hidden'}}>
+                <div style={{width:`${u.pressure}%`,height:'100%',background:u.pressure>=75?C.red:u.pressure>=45?C.orange:C.green,borderRadius:3}}/>
+              </div>
+            </div>
+          </div>
+        ))}
+        <div style={{marginTop:8,fontSize:10,color:C.dust}}>⚠️ Reduce position size 14 days ahead of any unlock with pressure score &gt; 70</div>
+      </div>
+
+      {/* Row 4: OI Anomaly + Liquidation Cascade */}
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+        {/* OI Anomaly Detector */}
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:6}}>OI Anomaly Detector</div>
+          <div style={{fontSize:11,color:C.dust,marginBottom:10}}>OI spike without price move = institutional accumulation in the dark. This is how big money enters without tipping their hand.</div>
+          {[
+            {s:'ARB', oi:'+42%',price:'+1.2%',flag:true, note:'OI exploding, price flat = accumulation'},
+            {s:'TAO', oi:'+38%',price:'+7.1%',flag:false,note:'OI rising with price = momentum'},
+            {s:'NEAR',oi:'+31%',price:'+0.8%',flag:true, note:'Classic dark pool signal — watch closely'},
+            {s:'FET', oi:'+19%',price:'+4.2%',flag:false,note:'Normal OI growth'},
+            {s:'OP',  oi:'+55%',price:'-0.3%',flag:true, note:'⚠️ STRONG signal — OI up, price down'},
+          ].map((row,i)=>(
+            <div key={i} style={{display:'flex',alignItems:'center',gap:10,padding:'8px 0',borderBottom:`1px solid ${C.seam}20`,fontSize:12}}>
+              <div style={{width:8,height:8,borderRadius:'50%',background:row.flag?C.gold:C.dust,flexShrink:0}}/>
+              <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink,minWidth:48}}>{row.s}</span>
+              <div style={{flex:1}}>
+                <div style={{display:'flex',gap:10}}>
+                  <span style={{color:C.blue,fontSize:11}}>OI {row.oi}</span>
+                  <span style={{color:parseFloat(row.price)>=0?C.green:C.red,fontSize:11}}>Price {row.price}</span>
+                </div>
+                <div style={{fontSize:10,color:row.flag?C.gold:C.dust}}>{row.note}</div>
+              </div>
+              {row.flag&&<Badge label="SIGNAL" color={C.gold}/>}
+            </div>
+          ))}
+        </div>
+
+        {/* Liquidation Cascade Map */}
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:6}}>Liquidation Cascade Map</div>
+          <div style={{fontSize:11,color:C.dust,marginBottom:10}}>Where billions in forced buying/selling cluster. Price gravitates toward these levels — especially in low-volume windows.</div>
+          {LIQUIDATIONS.map((l,i)=>(
+            <div key={i} style={{padding:'8px 0',borderBottom:`1px solid ${C.seam}20`,fontSize:12}}>
+              <div style={{display:'flex',justifyContent:'space-between',marginBottom:3}}>
+                <div style={{display:'flex',gap:8,alignItems:'center'}}>
+                  <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink}}>{l.asset}</span>
+                  <Badge label={l.side} color={l.side==='LONG'?C.red:C.green}/>
+                  <span style={{fontFamily:'monospace',color:C.ink}}>@ ${l.price.toLocaleString()}</span>
+                </div>
+                <span style={{fontFamily:'monospace',fontWeight:700,color:C.blue}}>${l.size}B</span>
+              </div>
+              <div style={{fontSize:10,color:C.dust}}>{l.note}</div>
+              <div style={{marginTop:4,height:4,background:C.seam,borderRadius:2,overflow:'hidden'}}>
+                <div style={{height:'100%',width:`${Math.min(100,l.size/2.5*100)}%`,background:l.side==='LONG'?C.red:C.green,borderRadius:2}}/>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Row 5: Social Velocity + Dev Commit Velocity */}
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+        {/* Social Velocity */}
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:6}}>Social Velocity Detector</div>
+          <div style={{fontSize:11,color:C.dust,marginBottom:10}}>Google Trends score 0–100. Rising slope below 70 = pre-FOMO window. Spike above 85 = retail fully in (top signal).</div>
+          {SOCIAL.map(s=>(
+            <div key={s.s} style={{display:'flex',alignItems:'center',gap:10,padding:'7px 0',borderBottom:`1px solid ${C.seam}20`,fontSize:12}}>
+              <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink,minWidth:60}}>{s.s}</span>
+              <div style={{flex:1}}>
+                <div style={{display:'flex',justifyContent:'space-between',marginBottom:3}}>
+                  <span style={{fontFamily:'monospace',color:s.score>=85?C.red:s.score>=70?C.orange:s.score<=35?C.green:C.dust}}>{s.score}</span>
+                  <span style={{color:s.trend>0?C.green:C.red,fontSize:11}}>{s.trend>0?'+':''}{s.trend} 7d</span>
+                </div>
+                <div style={{height:4,background:C.seam,borderRadius:2,overflow:'hidden'}}>
+                  <div style={{height:'100%',width:`${s.score}%`,background:s.score>=85?C.red:s.score>=70?C.orange:s.score<=35?C.green:C.blue,borderRadius:2,transition:'width .6s'}}/>
+                </div>
+                <div style={{fontSize:9,color:s.score>=85?C.red:s.score<=35?C.green:C.dust,marginTop:2}}>{s.note}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Developer Commit Velocity */}
+        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:6}}>Developer Commit Velocity</div>
+          <div style={{fontSize:11,color:C.dust,marginBottom:10}}>GitHub commit spikes precede major announcements by 4–6 weeks. Rising velocity = something is being built.</div>
+          {DEV_VELOCITY.map(d=>(
+            <div key={d.s} style={{display:'flex',alignItems:'center',gap:10,padding:'7px 0',borderBottom:`1px solid ${C.seam}20`,fontSize:12}}>
+              <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink,minWidth:60}}>{d.s}</span>
+              <div style={{flex:1}}>
+                <div style={{display:'flex',justifyContent:'space-between',marginBottom:3}}>
+                  <span style={{fontFamily:'monospace',color:C.ink}}>{d.commits}/mo</span>
+                  <span style={{color:d.change>0?C.green:C.red,fontFamily:'monospace',fontSize:11}}>{d.change>0?'+':''}{d.change}%</span>
+                </div>
+                <div style={{height:4,background:C.seam,borderRadius:2,overflow:'hidden'}}>
+                  <div style={{height:'100%',width:`${Math.min(100,d.commits/4)}%`,background:d.signal==='STRONG'?C.purple:d.signal==='BULLISH'?C.green:C.dust,borderRadius:2}}/>
+                </div>
+                <div style={{fontSize:9,color:d.signal==='STRONG'?C.purple:d.signal==='BULLISH'?C.green:C.dust,marginTop:2}}>{d.note}</div>
+              </div>
+              <Badge label={d.signal} color={d.signal==='STRONG'?C.purple:d.signal==='BULLISH'?C.green:C.dust}/>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Row 6: Project DNA Matcher */}
+      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
+        <div style={{fontSize:11,fontWeight:700,color:C.dust,letterSpacing:'.08em',textTransform:'uppercase',marginBottom:6}}>Project DNA Matcher</div>
+        <div style={{fontSize:11,color:C.dust,marginBottom:14}}>Current projects matched against the early-stage DNA of historic 100× winners. Pattern recognition across tokenomics, dev activity, narrative timing, and on-chain accumulation.</div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:12}}>
+          {DNA_PROFILES.map(dna=>(
+            <div key={dna.tag} style={{background:C.sf2,borderRadius:8,padding:14,border:`1px solid ${C.purple}33`}}>
+              <div style={{fontSize:12,fontWeight:700,color:C.purple,marginBottom:6}}>{dna.tag}</div>
+              <div style={{fontSize:11,color:C.dust,marginBottom:10,lineHeight:1.5}}>{dna.desc}</div>
+              <div style={{fontSize:10,color:C.dust,marginBottom:6,fontWeight:700,letterSpacing:'.06em',textTransform:'uppercase'}}>Current Matches</div>
+              <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+                {dna.matches.map(m=>(
+                  <span key={m} style={{padding:'3px 10px',borderRadius:12,background:`${C.purple}22`,color:C.purple,fontSize:11,fontWeight:700,fontFamily:'monospace'}}>{m}</span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div style={{marginTop:12,padding:'10px 14px',background:`${C.gold}11`,borderRadius:6,fontSize:11,color:C.gold}}>
+          ⚡ DNA match + OI anomaly + social velocity below 40 = the rarest triple-confluence setup. This is how 100× positions are identified before the crowd.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── APP ─────────────────────────────────────────────────── */
+const TABS=[
+  {id:'market',  icon:'📊',label:'Market Dashboard'},
+  {id:'paper',   icon:'🧪',label:'Paper Trading'},
+  {id:'signals', icon:'⚡',label:'Signals'},
+  {id:'gems',    icon:'💎',label:'Gem Finder'},
+  {id:'patterns',icon:'📈',label:'Chart Patterns'},
+  {id:'ai',      icon:'🤖',label:'AI Analysis'},
+  {id:'macro',   icon:'🌍',label:'Macro'},
+  {id:'whales',  icon:'🐋',label:'Whales'},
+  {id:'trending',icon:'🔥',label:'Trending'},
+  {id:'alpha',   icon:'🎯',label:'Alpha Edge'},
+];
+
+function App(){
+  const[tab,setTab]=useState('market');
+  const[assets,setAssets]=useState(SEED);
+  const[toasts,setToasts]=useState([]);
+  const[confettiOn,setConfettiOn]=useState(false);
+
+  const addToast=useCallback((message,type='buy')=>{
+    const id=Date.now();
+    setToasts(t=>[...t,{id,message,type}]);
+    if(type==='tp'){setConfettiOn(true);SFX.tp();setTimeout(()=>setConfettiOn(false),2200);}
+    else if(type==='sl'){SFX.sl();}
+    else if(type==='buy'){SFX.buy();}
+    else if(type==='alert'){SFX.alert();}
+    setTimeout(()=>setToasts(t=>t.filter(x=>x.id!==id)),4500);
+  },[]);
+
+  const showConfetti=()=>{setConfettiOn(true);SFX.tp();setTimeout(()=>setConfettiOn(false),2400);};
+  const[fg,setFg]=useState(71);
+  const[loading,setLoading]=useState(false);
+  const[liveTime,setLiveTime]=useState('');
+
+  useEffect(()=>{
+    const tick=()=>setLiveTime(new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',second:'2-digit'}));
+    tick();const id=setInterval(tick,1000);return()=>clearInterval(id);
+  },[]);
+
+  useEffect(()=>{
+    const fetch_data=async()=>{
+      setLoading(true);
+      try{
+        const ids=SEED.filter(a=>CG[a.s]).map(a=>CG[a.s]).join(',');
+        const[priceRes,fgRes]=await Promise.all([
+          fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=usd&include_24hr_change=true&include_1h_change=true`).then(r=>r.json()),
+          fetch('https://api.alternative.me/fng/?limit=1').then(r=>r.json())
+        ]);
+        setAssets(prev=>prev.map(a=>{
+          const id=CG[a.s];
+          if(id&&priceRes[id])return{...a,p:priceRes[id].usd||a.p,ch:priceRes[id].usd_24h_change||a.ch,ch1:priceRes[id].usd_1h_change||a.ch1};
+          return a;
+        }));
+        if(fgRes.data?.[0]?.value)setFg(parseInt(fgRes.data[0].value));
+      }catch{}
+      setLoading(false);
+    };
+    fetch_data();
+    const id=setInterval(fetch_data,60000);
+    return()=>clearInterval(id);
+  },[]);
+
+  return(
+    <div style={{background:C.bg,minHeight:'100vh',color:C.ink}}>
+      {/* Header */}
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',padding:'10px 18px',background:C.sf,borderBottom:`1px solid ${C.seam}`,position:'sticky',top:0,zIndex:200}}>
+        <div>
+          <div style={{fontFamily:'monospace',fontWeight:900,fontSize:16,letterSpacing:'.1em',background:`linear-gradient(135deg,${C.blue},${C.purple})`,WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent'}}>NEXUS</div>
+          <div style={{fontSize:9,color:C.dust,letterSpacing:'.08em',marginTop:-1}}>NEURAL EXCHANGE UNIFIED SYSTEM</div>
+        </div>
+        <div style={{display:'flex',gap:10,alignItems:'center'}}>
+          <span style={{fontSize:11,color:C.dust}}>Updated {liveTime}</span>
+          <span style={{padding:'3px 10px',borderRadius:12,background:`${C.green}22`,color:C.green,fontSize:11,fontWeight:700,fontFamily:'monospace'}}>● Live</span>
+          <span onClick={()=>{addToast('✅ TAKE PROFIT: SOL +$592 (+14.2%)','tp');}} style={{padding:'3px 10px',borderRadius:12,background:`${C.green}22`,color:C.green,fontSize:11,fontWeight:700,cursor:'pointer'}} title="Test TP sound & confetti">🔊 Test</span>
+          <span onClick={()=>{addToast('🛑 STOP LOSS: ADA -$250 (-4.1%)','sl');}} style={{padding:'3px 10px',borderRadius:12,background:`${C.red}22`,color:C.red,fontSize:11,fontWeight:700,cursor:'pointer'}} title="Test SL sound">SL</span>
+          <span style={{padding:'3px 10px',borderRadius:12,background:C.sf2,color:C.dust,fontSize:11,fontWeight:700,cursor:'pointer'}}>Settings</span>
+        </div>
+      </div>
+
+      {/* Ticker */}
+      <Ticker assets={assets}/>
+
+      {/* Tab bar */}
+      <div style={{display:'flex',gap:1,padding:'0 12px',background:C.sf,borderBottom:`1px solid ${C.seam}`,overflowX:'auto',scrollbarWidth:'none'}}>
+        {TABS.map(t=>(
+          <button key={t.id} onClick={()=>setTab(t.id)} style={{display:'flex',alignItems:'center',gap:5,padding:'10px 14px',borderBottom:`2px solid ${tab===t.id?C.blue:'transparent'}`,background:'transparent',color:tab===t.id?C.blue:C.dust,fontSize:12,fontWeight:tab===t.id?700:400,whiteSpace:'nowrap',cursor:'pointer',border:'none',borderBottom:`2px solid ${tab===t.id?C.blue:'transparent'}`}}>
+            <span>{t.icon}</span><span>{t.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Content */}
+      <div style={{padding:16,maxWidth:1200,margin:'0 auto',paddingBottom:40}} className="fade">
+        {tab==='market'   &&<MarketTab   assets={assets} trending={TRENDING_SEED} loading={loading} fg={fg}/>}
+        {tab==='paper'    &&<PaperTab    eq={EQ} notify={addToast} showConfetti={showConfetti}/>}
+        {tab==='signals'  &&<SignalsTab/>}
+        {tab==='gems'     &&<GemsTab/>}
+        {tab==='patterns' &&<PatternsTab/>}
+        {tab==='ai'       &&<AITab assets={assets} fg={fg}/>}
+        {tab==='macro'    &&<MacroTab fg={fg}/>}
+        {tab==='whales'   &&<WhalesTab/>}
+        {tab==='trending' &&<TrendingTab assets={assets} trending={TRENDING_SEED}/>}
+        {tab==='alpha'    &&<AlphaTab assets={assets} notify={addToast}/>}
+      </div>
+
+      {/* Footer */}
+      <ToastStack toasts={toasts}/>
+      <Confetti active={confettiOn}/>
+      <div style={{padding:'10px 18px',borderTop:`1px solid ${C.seam}`,display:'flex',justifyContent:'space-between',fontSize:10,color:C.dust}}>
+        <span>NEXUS · Neural Exchange Unified System · {assets.length} assets · OTE 0.702 Fibonacci · BCB TA Toolkit</span>
+        <span>Market data: CoinGecko · Sentiment: alternative.me</span>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.render(<App/>,document.getElementById('root'));
+</script>
+</body>
+</html>
