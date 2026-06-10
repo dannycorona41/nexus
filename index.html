@@ -7,7 +7,7 @@
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.3/babel.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#07080f;color:#c8cbf0;font-family:'Inter',sans-serif;min-height:100vh;overflow-x:hidden}
@@ -36,10 +36,28 @@ input:focus,textarea:focus{outline:none}
 .signal-pulse{animation:signalPulse 1.2s ease 3}
 .tp-ring{animation:tpFlash .8s ease}
 </style>
+<script>
+window.onerror = function(msg, src, line, col, err) {
+  var root = document.getElementById('root');
+  if (root && root.innerHTML.includes('nexus-loading')) {
+    root.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#07080f;flex-direction:column;gap:12px;padding:24px"><div style=\'font-family:monospace;font-size:36px;color:#f0476a;font-weight:900\'>NEXUS</div><div style=\'color:#5a5f80;font-size:13px;text-align:center;max-width:480px\'>JavaScript error on line ' + line + '.</div><div style=\'color:#252848;font-family:monospace;font-size:10px;max-width:480px;word-break:break-all\'>' + msg + '</div><div style=\'color:#4f8eff;font-size:12px;margin-top:8px\'>Try: Cmd+Shift+R to hard-refresh</div></div>';
+  }
+};
+</script>
 </head>
 <body>
-<div id="root"></div>
-<script type="text/babel">
+<div id="root">
+  <div id="nexus-loading" style="display:flex;align-items:center;justify-content:center;height:100vh;background:#07080f;flex-direction:column;gap:16px">
+    <div style="font-family:monospace;font-size:56px;font-weight:900;color:#c8cbf0;letter-spacing:.12em">NEXUS</div>
+    <div style="font-family:monospace;font-size:11px;color:#4f8eff;letter-spacing:.3em;text-transform:uppercase">Neural Exchange Unified System</div>
+    <div style="width:200px;height:2px;background:#252848;border-radius:2px;overflow:hidden;margin-top:8px">
+      <div id="nexus-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#4f8eff,#a66cff);border-radius:2px;transition:width .4s ease;animation:nexusLoad 12s ease-in-out forwards"></div>
+    </div>
+    <div style="font-family:monospace;font-size:11px;color:#5a5f80">Loading intelligence systems...</div>
+  </div>
+  <style>@keyframes nexusLoad{0%{width:0%}30%{width:45%}70%{width:75%}90%{width:88%}100%{width:95%}}</style>
+</div>
+<script type="text/babel" data-presets="react">
 const{useState,useEffect,useRef,useCallback}=React;
 
 /* ── SOUND ENGINE (Web Audio API) ─────────────────────────── */
@@ -2092,7 +2110,12 @@ function App(){
   );
 }
 
-ReactDOM.render(<App/>,document.getElementById('root'));
+try {
+  ReactDOM.render(React.createElement(App), document.getElementById('root'));
+} catch(err) {
+  document.getElementById('root').innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#07080f;flex-direction:column;gap:16px;padding:24px"><div style=\'font-family:monospace;font-size:36px;font-weight:900;color:#f0476a\'>NEXUS</div><div style=\'color:#5a5f80;font-size:14px;max-width:500px;text-align:center\'">Error loading dashboard. Please hard-refresh with Cmd+Shift+R (Mac) or Ctrl+Shift+R (Windows).</div><div style=\'font-family:monospace;font-size:11px;color:#252848;max-width:500px\'">' + err.message + '</div></div>';
+  console.error('NEXUS render error:', err);
+}
 </script>
 </body>
 </html>
