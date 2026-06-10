@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>NEXUS — Neural Exchange Unified System</title>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
-<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js" crossorigin="anonymous"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#07080f;color:#c8cbf0;font-family:'Inter',sans-serif;min-height:100vh;overflow-x:hidden}
@@ -39,8 +39,11 @@ input:focus,textarea:focus{outline:none}
 <script>
 window.onerror = function(msg, src, line, col, err) {
   var root = document.getElementById('root');
-  if (root && root.innerHTML.includes('nexus-loading')) {
-    root.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#07080f;flex-direction:column;gap:12px;padding:24px"><div style=\'font-family:monospace;font-size:36px;color:#f0476a;font-weight:900\'>NEXUS</div><div style=\'color:#5a5f80;font-size:13px;text-align:center;max-width:480px\'>JavaScript error on line ' + line + '.</div><div style=\'color:#252848;font-family:monospace;font-size:10px;max-width:480px;word-break:break-all\'>' + msg + '</div><div style=\'color:#4f8eff;font-size:12px;margin-top:8px\'>Try: Cmd+Shift+R to hard-refresh</div></div>';
+  var detail = (err && err.stack) ? err.stack : (msg + ' (line ' + line + ', col ' + col + ')');
+  var srcShort = src ? src.split('/').slice(-2).join('/') : 'unknown';
+  console.error('NEXUS ERROR:', msg, '\nSource:', src, '\nLine:', line, '\nStack:', err && err.stack);
+  if (root) {
+    root.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;background:#07080f;flex-direction:column;gap:12px;padding:32px"><div style=\'font-family:monospace;font-size:36px;color:#f0476a;font-weight:900\'>NEXUS ERROR</div><div style=\'color:#5a5f80;font-size:13px;text-align:center;max-width:600px\'>Open DevTools (Cmd+Option+I) → Console tab for the full error.</div><div style=\'background:#0d0f1e;border:1px solid #252848;border-radius:8px;padding:16px;max-width:600px;width:100%\"><div style=\'color:#f0476a;font-family:monospace;font-size:11px;word-break:break-all;white-space:pre-wrap\'>' + detail + '</div></div><div style=\'color:#4f8eff;font-size:12px;margin-top:4px\'>Hard refresh: Cmd+Shift+R</div></div>';
   }
 };
 </script>
@@ -58,6 +61,7 @@ window.onerror = function(msg, src, line, col, err) {
   <style>@keyframes nexusLoad{0%{width:0%}30%{width:45%}70%{width:75%}90%{width:88%}100%{width:95%}}</style>
 </div>
 <script type="text/babel" data-presets="react">
+try {
 const{useState,useEffect,useRef,useCallback}=React;
 
 /* ── SOUND ENGINE (Web Audio API) ─────────────────────────── */
@@ -1501,48 +1505,6 @@ function MacroTab({fg}){
 /* ── TRENDING TAB ────────────────────────────────────────── */
 function TrendingTab({assets,trending}){
   const sorted=[...assets].sort((a,b)=>b.ch-a.ch);
-  return(
-    <div style={{display:'flex',flexDirection:'column',gap:14}}>
-      <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
-        <ST ch="🔥 Trending on CoinGecko — Top 7 by search"/>
-        {trending.map(t=>(
-          <div key={t.s} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'9px 0',borderBottom:`1px solid ${C.seam}20`}}>
-            <div style={{display:'flex',gap:10,alignItems:'center'}}>
-              <span style={{fontFamily:'monospace',fontSize:12,color:C.dust,minWidth:20}}>#{t.r}</span>
-              <span style={{fontFamily:'monospace',fontWeight:700,color:C.ink}}>{t.s}</span>
-              <span style={{fontSize:12,color:C.dust}}>{t.n}</span>
-            </div>
-            <span style={{fontFamily:'monospace',fontSize:12,fontWeight:600,color:t.ch>=0?C.green:C.red}}>{t.ch>=0?'+':''}{t.ch.toFixed(1)}%</span>
-          </div>
-        ))}
-      </div>
-      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
-        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
-          <ST ch="Top Gainers · 24h"/>
-          {sorted.filter(a=>a.ch>=0).slice(0,7).map(a=>(
-            <div key={a.s} style={{display:'flex',justifyContent:'space-between',padding:'7px 0',borderBottom:`1px solid ${C.seam}20`}}>
-              <div><span style={{fontFamily:'monospace',fontSize:12,color:C.ink,fontWeight:700}}>{a.s}</span><span style={{fontSize:10,color:C.dust,marginLeft:6}}>{fp(a.p)}</span></div>
-              <span style={{fontFamily:'monospace',fontSize:12,color:C.green,fontWeight:700}}>+{a.ch.toFixed(2)}%</span>
-            </div>
-          ))}
-        </div>
-        <div style={{background:C.sf,border:`1px solid ${C.seam}`,borderRadius:8,padding:14}}>
-          <ST ch="Top Losers · 24h"/>
-          {sorted.filter(a=>a.ch<0).reverse().slice(0,7).map(a=>(
-            <div key={a.s} style={{display:'flex',justifyContent:'space-between',padding:'7px 0',borderBottom:`1px solid ${C.seam}20`}}>
-              <div><span style={{fontFamily:'monospace',fontSize:12,color:C.ink,fontWeight:700}}>{a.s}</span><span style={{fontSize:10,color:C.dust,marginLeft:6}}>{fp(a.p)}</span></div>
-              <span style={{fontFamily:'monospace',fontSize:12,color:C.red,fontWeight:700}}>{a.ch.toFixed(2)}%</span>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ── TRENDING TAB ────────────────────────────────────────── */
-function TrendingTab({assets,trending}){
-  const sorted=[...assets].sort((a,b)=>b.ch-a.ch);
   const trendCGIds={PEPE:'pepe',WIF:'dogwifcoin',BOME:'book-of-meme',BRETT:'brett',POPCAT:'popcat',MEW:'cat-in-a-dogs-world',FLOKI:'floki'};
   return(
     <div style={{display:'flex',flexDirection:'column',gap:14}}>
@@ -2115,6 +2077,11 @@ try {
 } catch(err) {
   document.getElementById('root').innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#07080f;flex-direction:column;gap:16px;padding:24px"><div style=\'font-family:monospace;font-size:36px;font-weight:900;color:#f0476a\'>NEXUS</div><div style=\'color:#5a5f80;font-size:14px;max-width:500px;text-align:center\'">Error loading dashboard. Please hard-refresh with Cmd+Shift+R (Mac) or Ctrl+Shift+R (Windows).</div><div style=\'font-family:monospace;font-size:11px;color:#252848;max-width:500px\'">' + err.message + '</div></div>';
   console.error('NEXUS render error:', err);
+}
+} catch(fatalErr) {
+  console.error("NEXUS FATAL:", fatalErr);
+  var r = document.getElementById("root");
+  if (r) r.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;background:#07080f;flex-direction:column;gap:14px;padding:32px"><div style=\'font-family:monospace;font-size:32px;color:#f0476a;font-weight:900\'>NEXUS ERROR</div><div style=\'background:#0d0f1e;border:1px solid #f0476a44;border-radius:8px;padding:16px;max-width:640px;width:100%\'><pre style=\'color:#f0476a;font-family:monospace;font-size:10px;word-break:break-all;white-space:pre-wrap;margin:0\'>' + (fatalErr.stack||fatalErr.message) + '</pre></div><div style=\'color:#4f8eff;font-size:12px\'>Open DevTools (Cmd+Option+I) → Console for details. Then send screenshot to Claude.</div></div>';
 }
 </script>
 </body>
